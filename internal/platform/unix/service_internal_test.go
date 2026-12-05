@@ -135,3 +135,34 @@ func TestStableLibexecRejectsOtherTargets(t *testing.T) {
 		t.Fatalf("selected a different executable: %s", got)
 	}
 }
+
+func TestServiceBinaryMatchesPackageUpgrade(t *testing.T) {
+	t.Parallel()
+	root := homebrewLayout(t, "libexec", "opt", "bin")
+	foreign := homebrewLayout(t, "libexec", "opt")
+	for _, tc := range []struct {
+		name, saved, current string
+		match                bool
+	}{
+		{"stable link", "opt/kitbag/libexec/kitbag", "opt/kitbag/libexec/kitbag", true},
+		{"equivalent stable links", "bin/kitbag", "opt/kitbag/libexec/kitbag", true},
+		{"removed keg", "Cellar/kitbag/0.0.9/libexec/kitbag", "opt/kitbag/libexec/kitbag", true},
+		{"removed keg with old bin layout", "Cellar/kitbag/0.0.9/bin/kitbag", "opt/kitbag/libexec/kitbag", true},
+		{"removed different formula", "Cellar/other/0.0.9/bin/kitbag", "opt/kitbag/libexec/kitbag", false},
+		{"removed unmanaged binary", "usr/bin/kitbag", "opt/kitbag/libexec/kitbag", false},
+		{"unlinked keg candidate", "Cellar/kitbag/0.0.9/libexec/kitbag", "Cellar/kitbag/0.1.0/libexec/kitbag", false},
+		{"different prefix", "Cellar/kitbag/0.0.9/libexec/kitbag", filepath.Join(foreign, "opt/kitbag/libexec/kitbag"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			current := tc.current
+			if !filepath.IsAbs(current) {
+				current = filepath.Join(root, current)
+			}
+			got, err := New().ServiceBinaryMatches(filepath.Join(root, tc.saved), current)
+			if err != nil || got != tc.match {
+				t.Fatalf("match = %t, %v; want %t", got, err, tc.match)
+			}
+		})
+	}
+}

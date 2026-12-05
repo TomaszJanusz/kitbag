@@ -2,6 +2,7 @@ package fake
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"path/filepath"
@@ -24,6 +25,27 @@ func (h *Host) ServiceLayout() (platform.ServiceLayout, error) {
 	}
 	dirs, err := h.Dirs()
 	return platform.ServiceLayout{Manager: "systemd", Directory: filepath.Join(filepath.Dir(dirs.Config), "systemd", "user"), Binary: filepath.FromSlash("/usr/bin/kitbag"), User: "fake"}, err
+}
+
+// ServiceBinaryMatches compares paths and aliases in the fake filesystem.
+func (h *Host) ServiceBinaryMatches(saved, current string) (bool, error) {
+	if err := check.Roots([]string{saved, current}); err != nil {
+		return false, err
+	}
+	if saved == current {
+		return true, nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	binary, err := h.existing("service executable", current, true)
+	if err != nil {
+		return false, err
+	}
+	installed, err := h.existing("service executable", saved, true)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return binary == installed, err
 }
 
 // ServiceControl models supervisor state and records calls for assertions.

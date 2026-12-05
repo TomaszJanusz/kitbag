@@ -10,8 +10,8 @@
 #
 # Linux-only: the run needs sudo rules for `testing` (`sudo -n -iu testing` and
 # `sudo -n testing-reset`), a systemd --user manager with Linger=yes, GNU
-# `mv -T`, curl, jq and the pinned cosign/go from mise.toml. Option parsing and
-# --help use only Bash 3.2 features so they also work on macOS; launchd is not
+# `mv -T`, curl, jq, Python 3 and the pinned cosign/go from mise.toml. Option
+# parsing and --help use only Bash 3.2 features so they also work on macOS; launchd is not
 # rehearsed (docs/release.md lists what this cannot prove).
 #
 #   scripts/upgrade-rehearsal.sh                         # latest release -> origin/main
@@ -139,7 +139,7 @@ for v in $from_versions; do
 done
 
 [ "$(uname -s)" = Linux ] || die "the rehearsal needs Linux with systemd --user (launchd is not rehearsed)"
-for tool in git curl jq sudo mise; do
+for tool in git curl jq python3 sudo mise; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool is required"
 done
 
@@ -365,32 +365,96 @@ kitbag config set host kitbag-rehearsal
 kitbag config set sync.poll_interval 5s
 kitbag config set daemon.update_check false
 kitbag service install 2>&1 | sed 's/^/    /'
-if [ "$variant" = stale ]; then
-  # Model a definition from an older generator: a changed directive, which
-  # comparison treats as significant, loaded by the supervisor.
-  unit=$HOME/.config/systemd/user/dev.kitbag.agent.service
-  sed 's/^RestartSec=5s$/RestartSec=4s/' "$unit" >"$unit.tmp"
-  grep -q '^RestartSec=4s$' "$unit.tmp"
-  mv "$unit.tmp" "$unit"
-  systemctl --user daemon-reload
-  echo "    changed RestartSec=5s to 4s in the installed unit and reloaded systemd"
-fi
+EOF
+}
+
+# Make the definition stale after the old daemon has finished startup, so it
+# cannot repair the fixture before the new daemon is tested.
+make_stale() {
+  as_account <<'EOF'
+set -eu
+unit=$HOME/.config/systemd/user/dev.kitbag.agent.service
+sed 's/^RestartSec=5s$/RestartSec=4s/' "$unit" >"$unit.tmp"
+grep -q '^RestartSec=4s$' "$unit.tmp"
+mv "$unit.tmp" "$unit"
+systemctl --user daemon-reload
+echo "    changed RestartSec=5s to 4s in the installed unit and reloaded systemd"
+EOF
+}
+
+# Older releases have version.get even when their CLI lacks refresh --dry-run.
+# Send only read RPCs directly, bypassing CLI status's automatic recovery.
+daemon_api() {
+  as_account "$1" <<'EOF'
+python3 - "$1" <<'PY'
+import json
+import os
+from pathlib import Path
+import socket
+import sys
+
+method = sys.argv[1]
+if method not in ("version.get", "status.get"):
+    sys.exit("unsupported observation")
+state_base = Path(os.environ.get("XDG_STATE_HOME", ""))
+if not state_base.is_absolute():
+    state_base = Path.home() / ".local/state"
+state = state_base / "kitbag"
+runtime = Path(os.environ.get("XDG_RUNTIME_DIR", ""))
+if runtime.is_absolute():
+    endpoint = runtime / "kitbag/api-v1.sock"
+else:
+    # systemd can set XDG_RUNTIME_DIR in the unit but omit it in a sudo login.
+    endpoint = Path(f"/run/user/{os.getuid()}/kitbag/api-v1.sock")
+    if not endpoint.exists():
+        endpoint = state / "run/api-v1.sock"
+try:
+    token = (state / "api-token").read_text().strip()
+    request = {"jsonrpc": "2.0", "id": 1, "method": method,
+               "params": {"api_version": "1.0", "token": token}}
+    with socket.socket(socket.AF_UNIX) as conn:
+        conn.settimeout(3)
+        conn.connect(str(endpoint))
+        conn.sendall((json.dumps(request) + "\n").encode())
+        with conn.makefile() as stream:
+            response = json.loads(stream.readline())
+    if response.get("id") != 1 or not isinstance(response.get("result"), dict):
+        sys.exit(f"{method} returned no result")
+    print(json.dumps(response["result"]))
+except (OSError, ValueError):
+    sys.exit(f"{method} unavailable at {endpoint}")
+PY
 EOF
 }
 
 # probe prints one line: active pid daemon_version stale binary_missing exec.
-# daemon_version is read through the candidate copy because older status output
-# lacks it. Staleness depends on the executable that asks, so service status
-# runs the installed kitbag the channel's PATH finds. Neither command restarts.
+# After replacement, refresh --dry-run reads the daemon version and compares
+# the unit with the installed binary's generator without changing either.
 probe() {
-  as_account <<'EOF'
+  as_account "${1:-}" <<'EOF'
 . "$HOME/.kitbag-rehearsal/env"
 active=$(systemctl --user is-active dev.kitbag.agent.service 2>/dev/null || :)
 pid=$(systemctl --user show dev.kitbag.agent.service -p MainPID --value 2>/dev/null || :)
-exec=$(systemctl --user show dev.kitbag.agent.service -p ExecStart --value 2>/dev/null | sed -n 's/.*argv\[\]=\([^ ;]*\).*/\1/p')
-dv=$("$HOME/.kitbag-rehearsal/candidate/kitbag" status --json 2>/dev/null | jq -r '.daemon_version // "none"' 2>/dev/null || echo none)
-svc=$(kitbag service status --json 2>/dev/null | jq -r '"\(.stale) \(.binary_missing)"' 2>/dev/null || echo 'unknown unknown')
-printf '%s %s %s %s %s\n' "${active:-unknown}" "${pid:-0}" "${dv:-none}" "$svc" "${exec:-none}"
+exe=$(systemctl --user show dev.kitbag.agent.service -p ExecStart --value 2>/dev/null | sed -n 's/.*argv\[\]=\([^ ;]*\).*/\1/p')
+missing=true
+if [ -x "$exe" ]; then missing=false; fi
+observed='none unknown'
+if [ "$1" != baseline ]; then
+  if preview=$(kitbag service refresh --dry-run --json 2>/dev/null); then
+    observed=$(printf '%s\n' "$preview" | jq -er 'select(.installed and .dry_run) | "\(.daemon_version // "none") \(.definition_changed)"') || observed='none unknown'
+  fi
+fi
+printf '%s %s %s %s %s\n' "${active:-unknown}" "${pid:-0}" "$observed" "$missing" "${exe:-none}"
+EOF
+}
+
+expected_executable() {
+  as_account "$1" <<'EOF'
+if [ "$1" = symlink ]; then
+  printf '%s\n' "$HOME/.kitbag-rehearsal/brew/opt/kitbag/libexec/kitbag"
+else
+  printf '%s\n' "$HOME/.local/bin/kitbag"
+fi
 EOF
 }
 
@@ -425,24 +489,24 @@ rm -rf "$B/Cellar/kitbag/$from"
 EOF
 }
 
-# wait_converged SECONDS OLD_PID: waits until the service runs the candidate
-# with a current definition. Sets t_pid, t_version, t_done (seconds since
+# wait_converged SECONDS OLD_PID EXPECTED_EXEC: waits until the service runs
+# the installed candidate with a current definition. Sets t_pid, t_version, t_done (seconds since
 # $t0) and pids (every MainPID seen).
 wait_converged() {
-  local limit=$1 old=$2 line active pid dv stale missing
+  local limit=$1 old=$2 expected_exec=$3 line active pid dv stale missing exe
   t_pid='' t_version='' t_done=''
   pids=$old
   while [ "$(since "$t0")" -le "$limit" ]; do
     line=$(probe)
-    read -r active pid dv stale missing _ <<<"$line"
+    read -r active pid dv stale missing exe <<<"$line"
     case " $pids " in
     *" $pid "*) ;;
     *) [ "$pid" = 0 ] || pids="$pids $pid" ;;
     esac
     if [ -z "$t_pid" ] && [ "$pid" != "$old" ] && [ "$pid" != 0 ]; then t_pid=$(since "$t0"); fi
     if [ -z "$t_version" ] && [ "$dv" = "$candidate_version" ]; then t_version=$(since "$t0"); fi
-    if [ "$active" = active ] && [ "$pid" != "$old" ] && [ "$dv" = "$candidate_version" ] &&
-      [ "$stale" = false ] && [ "$missing" = false ]; then
+    if [ "$active" = active ] && [ "$pid" != 0 ] && [ "$pid" != "$old" ] && [ "$dv" = "$candidate_version" ] &&
+      [ "$stale" = false ] && [ "$missing" = false ] && [ "$exe" = "$expected_exec" ]; then
       # Stable for one poll interval: no restart loop.
       sleep "$poll"
       if [ "$(probe)" = "$line" ]; then
@@ -459,11 +523,11 @@ wait_converged() {
 
 post_checks() {
   local variant=$1 converged_at=$2 path=$3 out pid before after
-  # Last check must be newer than convergence: wait up to three polls.
+  # Read the daemon's check timestamp without entering CLI status.
   local fresh=1 at=0 waited=0
   while [ "$waited" -le $((poll * 3 + 5)) ]; do
-    at=$(kb status --json |
-      jq -r '.last_check.at // "" | sub("\\.[0-9]+"; "") | if . == "" then 0 else fromdateiso8601 end')
+    at=$(daemon_api status.get |
+      jq -r '.last_check.at // "" | sub("\\.[0-9]+"; "") | if . == "" then 0 else fromdateiso8601 end') || at=0
     if [ "$at" -ge "$converged_at" ]; then
       fresh=0
       break
@@ -471,16 +535,23 @@ post_checks() {
     sleep 2
     waited=$((waited + 2))
   done
-  check "Last check is fresh" "$fresh" "$(kb status | grep -E '^(Versions|Last check):' | tr '\n' ';' | sed 's/;$//')"
+  check "Last check is fresh" "$fresh" "last check epoch $at, converged at $converged_at"
 
   out=$(kb doctor --json || :)
-  local fails mismatch service
+  local fails mismatch service recovery
   fails=$(printf '%s' "$out" | jq -r '[.checks[] | select(.status == "FAIL") | .id] | join(",")')
   mismatch=$(printf '%s' "$out" | jq -r '[.checks[] | select(.id == "daemon-version")][0] | "\(.status): \(.message)"')
   service=$(printf '%s' "$out" | jq -r '[.checks[] | select(.id == "service")][0] | "\(.status): \(.message)"')
   check "doctor has no FAIL" "$([ -z "$fails" ] && echo 0 || echo 1)" "${fails:-none}"
   check "doctor daemon-version is OK" "$(case $mismatch in OK:*) echo 0 ;; *) echo 1 ;; esac)" "$mismatch"
   check "doctor service is OK" "$(case $service in OK:*) echo 0 ;; *) echo 1 ;; esac)" "$service"
+  if [ "$path" = hands-off ]; then
+    recovery=0
+    as_account <<'EOF' || recovery=1
+test ! -e "${XDG_STATE_HOME:-$HOME/.local/state}/kitbag/service-version-recovery.json"
+EOF
+    check "no client recovery attempt" "$recovery" ""
+  fi
 
   if [ "$variant" = stale ]; then
     out=$(
@@ -495,11 +566,6 @@ EOF
       check "service install repaired the unit" "$(case $out in 1*) echo 0 ;; *) echo 1 ;; esac)" "RestartSec=5s restored"
     fi
   fi
-  if [ "$variant" = symlink ]; then
-    read -r _ _ _ _ _ exec <<<"$(probe)"
-    check "unit names the stable opt link" "$(case $exec in */brew/opt/kitbag/*) echo 0 ;; *) echo 1 ;; esac)" "$exec"
-  fi
-
   before=$(main_pid)
   out=$(kb service install || :)
   sleep "$poll"
@@ -515,7 +581,7 @@ EOF
 }
 
 run_case() {
-  local from=$1 variant=$2 expect=no line old_pid active dv out case_started t_replace
+  local from=$1 variant=$2 expect=no line old_pid active dv out case_started t_replace expected_exec
   case_failed=false
   if has_self_restart "v$from"; then
     if [ "$variant" != symlink ] || has_linux_stable_link "v$from"; then expect=yes; fi
@@ -532,10 +598,13 @@ run_case() {
     return
   fi
   sleep 3
-  line=$(probe)
-  read -r active old_pid dv _ <<<"$line"
-  check "old service is active on $from" "$([ "$active" = active ] && [ "$dv" = "$from" ] && echo 0 || echo 1)" "active=$active MainPID=$old_pid daemon=$dv"
+  line=$(probe baseline)
+  read -r active old_pid _ <<<"$line"
+  dv=$(daemon_api version.get | jq -er '.tool_version') || dv=none
+  check "old service is active on $from" "$([ "$active" = active ] && [ "$old_pid" != 0 ] && [ "$dv" = "$from" ] && echo 0 || echo 1)" "active=$active MainPID=$old_pid daemon=$dv"
+  if [ "$variant" = stale ]; then make_stale; fi
 
+  expected_exec=$(expected_executable "$variant")
   printf '  Replacing the executable (%s) at %s; no kitbag command that restarts anything runs now\n' "$variant" "$(date '+%H:%M:%S')"
   t0=$(date +%s)
   t_replace=$t0
@@ -543,16 +612,16 @@ run_case() {
 
   local outcome
   if [ "$expect" = yes ]; then
-    if wait_converged "$timeout" "$old_pid"; then
-      check "hands-off restart onto $candidate_version" 0 "first MainPID change +${t_pid}s, candidate version +${t_version}s, converged +${t_done}s; MainPIDs: $pids"
+    if wait_converged "$timeout" "$old_pid" "$expected_exec"; then
+      check "hands-off restart onto $candidate_version" 0 "first MainPID change +${t_pid}s, candidate version +${t_version}s, converged +${t_done}s; MainPIDs: $pids; ExecStart: $expected_exec"
       outcome="hands-off in ${t_done}s"
       post_checks "$variant" "$((t0 + t_done))" hands-off
     else
-      check "hands-off restart onto $candidate_version" 1 "not converged within ${timeout}s; last probe: $last_probe; MainPIDs: $pids"
+      check "hands-off restart onto $candidate_version" 1 "not converged within ${timeout}s; last probe: $last_probe; MainPIDs: $pids; expected ExecStart: $expected_exec"
       outcome="NOT hands-off within ${timeout}s"
     fi
   else
-    if wait_converged "$observe" "$old_pid"; then
+    if wait_converged "$observe" "$old_pid" "$expected_exec"; then
       printf '  NOTE unexpectedly self-healed in %ss\n' "$t_done"
       outcome="hands-off in ${t_done}s (unexpected)"
       post_checks "$variant" "$((t0 + t_done))" hands-off
@@ -564,7 +633,7 @@ run_case() {
       check "service install restarts the old daemon" \
         "$(printf '%s' "$out" | grep -Eq "Restarted the running daemon \(($from|older) -> $candidate_version\)" && echo 0 || echo 1)" \
         "$(printf '%s' "$out" | grep 'Restarted the running daemon' || echo 'no Restarted line')"
-      if wait_converged "$timeout" "$old_pid"; then
+      if wait_converged "$timeout" "$old_pid" "$expected_exec"; then
         check "service runs $candidate_version after one service install" 0 "converged +${t_done}s"
         outcome="MANUAL STEP: needs one service install (known gap of $from); converged ${t_done}s after it"
         post_checks "$variant" "$((t0 + t_done))" fallback

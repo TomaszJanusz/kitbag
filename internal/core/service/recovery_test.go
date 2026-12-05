@@ -1,10 +1,12 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -121,6 +123,17 @@ func (h exitedLaunchd) ServiceInspect(ctx context.Context, timer bool) (platform
 	return status, err
 }
 
+// Model the platform's verified package migration separately from launchd's
+// loaded-but-inactive recovery policy.
+type verifiedPackageUpgrade struct {
+	platform.Host
+	saved, current string
+}
+
+func (h verifiedPackageUpgrade) ServiceBinaryMatches(saved, current string) (bool, error) {
+	return saved == h.saved && current == h.current, nil
+}
+
 func TestRecoverVersionRepairsRemovedLoadedCellarPath(t *testing.T) {
 	t.Parallel()
 	s, host, _ := subject(t)
@@ -128,10 +141,11 @@ func TestRecoverVersionRepairsRemovedLoadedCellarPath(t *testing.T) {
 	options, err := s.Current("daemon", DefaultInterval)
 	must(t, err)
 	recoveryExecutable(t, s, options)
+	current := options.Binary
 	options.Binary = "/removed/Cellar/kitbag/0.1.2/bin/kitbag"
 	_, err = s.Install(t.Context(), options, false)
 	must(t, err)
-	s.Host = exitedLaunchd{s.Host}
+	s.Host = verifiedPackageUpgrade{exitedLaunchd{s.Host}, options.Binary, current}
 	before := len(host.ServiceCalls())
 	pending, err := s.RecoverVersion(t.Context(), RefreshRequest{BinaryVersion: "0.1.3"}, time.Now())
 	must(t, err)
@@ -142,6 +156,66 @@ func TestRecoverVersionRepairsRemovedLoadedCellarPath(t *testing.T) {
 	must(t, err)
 	if report.Stale || report.BinaryMissing || strings.Contains(report.Binary, "Cellar") {
 		t.Fatal(report)
+	}
+}
+
+func TestRecoverVersionRejectsForeignExecutable(t *testing.T) {
+	t.Parallel()
+	s, host, options := subject(t)
+	recoveryExecutable(t, s, options)
+	_, err := s.Install(t.Context(), options, false)
+	must(t, err)
+	layout, err := host.ServiceLayout()
+	must(t, err)
+	unit := filepath.Join(layout.Directory, platform.ServiceLabel+".service")
+	metadata, err := s.metadata()
+	must(t, err)
+	beforeUnit, err := host.ReadFile(unit)
+	must(t, err)
+	beforeMetadata, err := host.ReadFile(metadata)
+	must(t, err)
+	beforeCalls := host.ServiceCalls()
+
+	s.Host = changedBinary{host}
+	candidate, err := s.Current("daemon", DefaultInterval)
+	must(t, err)
+	recoveryExecutable(t, s, candidate) // Even identical executable bytes do not authorize a copy.
+	pending, err := s.RecoverVersion(t.Context(), RefreshRequest{DaemonVersion: "0.1.2", BinaryVersion: "0.1.3", Running: true}, time.Now())
+	must(t, err)
+	afterUnit, err := host.ReadFile(unit)
+	must(t, err)
+	afterMetadata, err := host.ReadFile(metadata)
+	must(t, err)
+	if pending || !slices.Equal(beforeCalls, host.ServiceCalls()) || !bytes.Equal(beforeUnit, afterUnit) || !bytes.Equal(beforeMetadata, afterMetadata) {
+		t.Fatal("foreign executable changed the installation", pending, host.ServiceCalls())
+	}
+	assertNoRecoveryAttempt(t, host)
+	dirs, err := host.Dirs()
+	must(t, err)
+	if _, err = host.Lstat(filepath.Join(dirs.State, "service-refresh.lock")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal("foreign executable took the refresh lock", err)
+	}
+}
+
+func TestRecoverVersionFollowsInstalledLinkSwap(t *testing.T) {
+	t.Parallel()
+	s, host, options := subject(t)
+	first, next := options, options
+	first.Binary, next.Binary = "/pkg/0.1.2/kitbag", "/pkg/0.1.3/kitbag"
+	recoveryExecutable(t, s, first)
+	recoveryExecutable(t, s, next)
+	must(t, host.MkdirAll(filepath.Dir(options.Binary), 0o700))
+	must(t, host.Link(first.Binary, options.Binary))
+	_, err := s.Install(t.Context(), options, false)
+	must(t, err)
+	must(t, host.Link(next.Binary, options.Binary))
+	must(t, host.Remove(first.Binary))
+	pending, err := s.RecoverVersion(t.Context(), RefreshRequest{DaemonVersion: "0.1.2", BinaryVersion: "0.1.3", Running: true}, time.Now())
+	must(t, err)
+	installed, err := s.saved()
+	must(t, err)
+	if !pending || installed.Binary != options.Binary || !slices.Contains(host.ServiceCalls(), "restart timer=false") {
+		t.Fatal("installed link upgrade did not restart from its stable path", pending, installed.Binary, host.ServiceCalls())
 	}
 }
 

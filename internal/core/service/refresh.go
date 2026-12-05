@@ -48,24 +48,28 @@ func (s Service) desired(layout platform.ServiceLayout, saved Options) (Options,
 // write failure leaves the loaded service running. Repeating it does no work.
 func (s Service) Refresh(ctx context.Context, request RefreshRequest) (r RefreshResult, err error) {
 	r = RefreshResult{ServiceSchema: 1, DaemonVersion: request.DaemonVersion, BinaryVersion: request.BinaryVersion, DryRun: request.DryRun}
-	installed, err := s.Installed()
+	layout, err := s.Host.ServiceLayout()
+	if err != nil {
+		return r, err
+	}
+	installed, err := s.installed(layout)
 	if err != nil || !installed {
 		return r, err
 	}
 	if request.DryRun {
-		return s.refresh(ctx, request)
+		return s.refresh(ctx, request, layout)
 	}
 	lock, err := s.refreshLock()
 	if err != nil {
 		return r, err
 	}
 	defer func() { err = errors.Join(err, lock.Unlock()) }()
-	return s.refresh(ctx, request)
+	return s.refresh(ctx, request, layout)
 }
 
-func (s Service) refresh(ctx context.Context, request RefreshRequest) (RefreshResult, error) {
+func (s Service) refresh(ctx context.Context, request RefreshRequest, layout platform.ServiceLayout) (RefreshResult, error) {
 	r := RefreshResult{ServiceSchema: 1, DaemonVersion: request.DaemonVersion, BinaryVersion: request.BinaryVersion, DryRun: request.DryRun}
-	report, err := s.Status(ctx)
+	report, err := s.status(ctx, layout)
 	r.Installed = report.Installed
 	if err != nil || !r.Installed {
 		return r, err
@@ -82,7 +86,7 @@ func (s Service) refresh(ctx context.Context, request RefreshRequest) (RefreshRe
 	if request.DryRun || !r.Changed {
 		return r, nil
 	}
-	return r, s.refreshInstalled(ctx, report, r)
+	return r, s.refreshInstalled(ctx, report, r, layout)
 }
 
 func needsRestart(report Report, request RefreshRequest) bool {
@@ -90,12 +94,12 @@ func needsRestart(report Report, request RefreshRequest) bool {
 	return report.Active && (report.Stale || mismatch)
 }
 
-func (s Service) refreshInstalled(ctx context.Context, report Report, r RefreshResult) error {
+func (s Service) refreshInstalled(ctx context.Context, report Report, r RefreshResult, layout platform.ServiceLayout) error {
 	if err := s.savePending(report); err != nil {
 		return err
 	}
 	if r.DefinitionChanged {
-		if err := s.rewrite(); err != nil {
+		if err := s.rewrite(layout); err != nil {
 			return err
 		}
 	}
@@ -130,11 +134,7 @@ func (s Service) refreshLaunchd(ctx context.Context, report Report) error {
 	return nil
 }
 
-func (s Service) rewrite() error {
-	layout, err := s.Host.ServiceLayout()
-	if err != nil {
-		return err
-	}
+func (s Service) rewrite(layout platform.ServiceLayout) error {
 	saved, err := s.saved()
 	if err != nil {
 		return fmt.Errorf("saved service inputs unavailable; run kitbag service install: %w", err)
@@ -205,10 +205,14 @@ func (s Service) stageAutoRefresh(ctx context.Context, report Report) (bool, boo
 	if report.Manager == "launchd" {
 		return false, true, nil
 	}
-	if err := s.rewrite(); err != nil {
+	layout, err := s.Host.ServiceLayout()
+	if err != nil {
 		return false, false, err
 	}
-	err := s.Host.ServiceControl(ctx, "reload", false)
+	if err := s.rewrite(layout); err != nil {
+		return false, false, err
+	}
+	err = s.Host.ServiceControl(ctx, "reload", false)
 	if err == nil {
 		err = s.clearPending()
 	}
@@ -221,18 +225,23 @@ func (s Service) autoRefreshReport(ctx context.Context) (Report, bool, error) {
 		return report, false, err
 	}
 	saved, err := s.saved()
-	if err != nil {
+	if err != nil || saved.Mode != "daemon" {
 		return report, false, err
 	}
+	ownConfig, err := s.ownsConfig(saved.Config)
+	return report, ownConfig, err
+}
+
+func (s Service) ownsConfig(saved string) (bool, error) {
 	config := s.Config
 	if config == "" {
 		dirs, dirErr := s.Host.Dirs()
 		if dirErr != nil {
-			return report, false, dirErr
+			return false, dirErr
 		}
 		config = filepath.Join(dirs.Config, "config.toml")
 	}
-	return report, saved.Mode == "daemon" && filepath.Clean(saved.Config) == filepath.Clean(config), nil
+	return filepath.Clean(saved) == filepath.Clean(config), nil
 }
 
 func (s Service) allowAutoRefresh(path, version string, now time.Time) (bool, error) {
