@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/TomaszJanusz/kitbag/internal/releasesig"
 )
@@ -21,15 +20,15 @@ func main() {
 }
 
 func run(args []string) error {
-	const argumentCount = 4
+	const argumentCount = 2
 	if len(args) != argumentCount {
-		return errors.New("usage: verify CHANNEL VERSION CHECKSUMS BUNDLE")
+		return errors.New("usage: kitbag-release-verify CHANNEL VERSION (from the repository root)")
 	}
-	checksums, err := os.ReadFile(filepath.Clean(args[2]))
+	checksums, err := os.ReadFile("dist/checksums.txt")
 	if err != nil {
 		return err
 	}
-	signature, err := os.ReadFile(filepath.Clean(args[3]))
+	signature, err := os.ReadFile("dist/checksums.txt.sigstore.json")
 	if err != nil {
 		return err
 	}

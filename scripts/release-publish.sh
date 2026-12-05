@@ -10,8 +10,7 @@ if [[ "$NIGHTLY" == true ]]; then
   channel=nightly
 fi
 version=$(jq -er '.version' dist/kitbag-update.json)
-go run ./cmd/kitbag-release-verify "$channel" "$version" \
-  dist/checksums.txt dist/checksums.txt.sigstore.json
+go run ./cmd/kitbag-release-verify "$channel" "$version"
 cd dist
 identity="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@${GITHUB_WORKFLOW_REF##*@}"
 cosign verify-blob --bundle checksums.txt.sigstore.json \
