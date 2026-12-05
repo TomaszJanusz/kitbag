@@ -164,11 +164,16 @@ Direct self-update authenticates the bundle and signed metadata with the
 embedded Sigstore Public Good trust snapshot and a channel-specific GitHub
 workflow policy. See the [updater trust and rotation policy](self-update.md#signature-trust-and-release-integration)
 before changing signing workflows or trust material.
+Before upload, the publishing job also runs the updater's production verifier
+against the generated manifest and bundle for the selected channel and version.
+A trust rotation or workflow change that the updater cannot verify blocks publication.
 
 ## Verify a download
 
-Download the selected release's four archives, SBOMs, metadata, `checksums.txt`,
-`checksums.txt.sigstore.json`, and `kitbag.intoto.jsonl` into an empty directory.
+Download `checksums.txt`, `checksums.txt.sigstore.json`, and `kitbag.intoto.jsonl`
+into an empty directory. After authenticating the manifest, download every file
+named in it, including archives, SBOMs, metadata, `install.sh`, `.deb` and `.rpm`
+packages, before running the full checksum check below.
 Use the pinned tools from a trusted checkout with `mise exec --`:
 
 ```sh

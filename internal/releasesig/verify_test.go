@@ -2,6 +2,7 @@ package releasesig
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/sigstore/sigstore-go/pkg/bundle"
@@ -96,6 +97,58 @@ func TestRejectWrongCertificateIdentity(t *testing.T) {
 				t.Fatal("accepted certificate that did not match the policy")
 			}
 		})
+	}
+}
+
+func TestRejectMixedLogProofs(t *testing.T) {
+	t.Parallel()
+	checksums, bundleJSON := publishedRelease(t)
+	var signed, duplicate bundle.Bundle
+	for _, target := range []*bundle.Bundle{&signed, &duplicate} {
+		if err := target.UnmarshalJSON(bundleJSON); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entry := duplicate.GetVerificationMaterial().GetTlogEntries()[0]
+	entry.InclusionProof = nil
+	material := signed.GetVerificationMaterial()
+	material.TlogEntries = append(material.TlogEntries, entry)
+	data, err := signed.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Retain a valid proof so parsing succeeds and the per-entry guard runs.
+	var parsed bundle.Bundle
+	if err = parsed.UnmarshalJSON(data); err != nil {
+		t.Fatalf("mixed bundle rejected before the production guard: %v", err)
+	}
+	err = Verify(checksums, data, "stable", "0.1.3")
+	if err == nil || !strings.Contains(err.Error(), "log entry is missing its inclusion proof") {
+		t.Fatalf("expected the per-entry proof guard, got %v", err)
+	}
+}
+
+func TestProductionRepositoryPolicy(t *testing.T) {
+	t.Parallel()
+	identities, err := releaseIdentities("stable", "0.1.3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Claims are specified independently of the production policy constants.
+	claims := certificate.Summary{
+		SubjectAlternativeName: "https://github.com/TomaszJanusz/kitbag/.github/workflows/release.yml@refs/heads/main",
+		Extensions: certificate.Extensions{
+			Issuer:                     "https://token.actions.githubusercontent.com",
+			BuildConfigURI:             "https://github.com/TomaszJanusz/kitbag/.github/workflows/release-please.yml@refs/heads/main",
+			SourceRepositoryIdentifier: "1432346053",
+		},
+	}
+	if _, err = identities.Verify(claims); err != nil {
+		t.Fatalf("rejected the expected repository: %v", err)
+	}
+	claims.SourceRepositoryIdentifier = "1234"
+	if _, err = identities.Verify(claims); err == nil {
+		t.Fatal("production policy accepted another repository ID")
 	}
 }
 

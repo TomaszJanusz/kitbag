@@ -3,6 +3,15 @@
 set -euo pipefail
 
 bash scripts/release-verify.sh dist
+# Refuse a release that the shipped updater cannot authenticate, including
+# its embedded trust snapshot and channel-specific caller/repository policy.
+channel=stable
+if [[ "$NIGHTLY" == true ]]; then
+  channel=nightly
+fi
+version=$(jq -er '.version' dist/kitbag-update.json)
+go run ./cmd/kitbag-release-verify "$channel" "$version" \
+  dist/checksums.txt dist/checksums.txt.sigstore.json
 cd dist
 identity="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@${GITHUB_WORKFLOW_REF##*@}"
 cosign verify-blob --bundle checksums.txt.sigstore.json \
