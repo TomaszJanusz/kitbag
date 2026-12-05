@@ -209,7 +209,7 @@ func (s Service) stageAutoRefresh(ctx context.Context, report Report) (bool, boo
 	if err != nil {
 		return false, false, err
 	}
-	if err := s.rewrite(layout); err != nil {
+	if err = s.rewrite(layout); err != nil {
 		return false, false, err
 	}
 	err = s.Host.ServiceControl(ctx, "reload", false)

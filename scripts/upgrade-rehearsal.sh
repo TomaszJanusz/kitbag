@@ -420,7 +420,10 @@ try:
             response = json.loads(stream.readline())
     if response.get("id") != 1 or not isinstance(response.get("result"), dict):
         sys.exit(f"{method} returned no result")
-    print(json.dumps(response["result"]))
+    result = response["result"]
+    if result.get("api_version") != "1.0" or not isinstance(result.get("data"), dict):
+        sys.exit(f"{method} returned an incompatible result")
+    print(json.dumps(result["data"]))
 except (OSError, ValueError):
     sys.exit(f"{method} unavailable at {endpoint}")
 PY
