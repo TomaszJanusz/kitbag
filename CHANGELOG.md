@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.1.4](https://github.com/TomaszJanusz/kitbag/compare/v0.1.3...v0.1.4) (2026-12-05)
+
+
+### Features
+
+* **agent:** restrict instances to hosts with --hosts ([#104](https://github.com/TomaszJanusz/kitbag/issues/104)) ([34d9bc0](https://github.com/TomaszJanusz/kitbag/commit/34d9bc0904dad852626be5393a4d40e9718364e4))
+* **manifest:** limit instances to hosts with an optional hosts key ([#103](https://github.com/TomaszJanusz/kitbag/issues/103)) ([0f3215b](https://github.com/TomaszJanusz/kitbag/commit/0f3215b2ba2349b1d947e2e246ae7cf745db79af))
+* **tui:** choose hosts per agent instance ([#105](https://github.com/TomaszJanusz/kitbag/issues/105)) ([80b7009](https://github.com/TomaszJanusz/kitbag/commit/80b700922df080acd32d7f04fb2d8829857481b2))
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/charmbracelet/x/ansi to v0.11.10 ([#111](https://github.com/TomaszJanusz/kitbag/issues/111)) ([9a5464f](https://github.com/TomaszJanusz/kitbag/commit/9a5464f1a6c3cc736c9a45a134186fdff96a6fc4))
+* **deps:** update module github.com/charmbracelet/x/ansi to v0.11.9 ([#109](https://github.com/TomaszJanusz/kitbag/issues/109)) ([3e7b227](https://github.com/TomaszJanusz/kitbag/commit/3e7b22711d5f9413eb5f6e4fc2bd4c5d669d0e8d))
+* **service:** block recovery from foreign executables ([#118](https://github.com/TomaszJanusz/kitbag/issues/118)) ([d9f5e72](https://github.com/TomaszJanusz/kitbag/commit/d9f5e7201e49bbe3f2ccfa0277801a2b2775e927))
+* **service:** recover daemon upgrades automatically ([#99](https://github.com/TomaszJanusz/kitbag/issues/99)) ([d818296](https://github.com/TomaszJanusz/kitbag/commit/d818296d76706080f0964b0677e375017ed37c84))
+* **tui:** adopt detected agent directories ([#96](https://github.com/TomaszJanusz/kitbag/issues/96)) ([8a4e47b](https://github.com/TomaszJanusz/kitbag/commit/8a4e47b987cf3ab7c3180d2edf525e4499b93459))
+* **tui:** explain agent preview consequences ([#97](https://github.com/TomaszJanusz/kitbag/issues/97)) ([8afb436](https://github.com/TomaszJanusz/kitbag/commit/8afb436b20cf3ad4cb887bdd680ad09bd1a24465))
+* **tui:** focus wizard primary actions ([#95](https://github.com/TomaszJanusz/kitbag/issues/95)) ([aed66f2](https://github.com/TomaszJanusz/kitbag/commit/aed66f25c1742a3936b1490828cd043fd3d834b8))
+* **update:** verify keyless release bundles ([#116](https://github.com/TomaszJanusz/kitbag/issues/116)) ([ad9b1f6](https://github.com/TomaszJanusz/kitbag/commit/ad9b1f6ebb4ac9a409034c1cb13256d22fda9688))
+
 ## [0.1.3](https://github.com/TomaszJanusz/kitbag/compare/v0.1.2...v0.1.3) (2026-10-27)
 
 
