@@ -6,10 +6,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/TomaszJanusz/kitbag/internal/platform/internal/check"
 )
 
 // ServiceRunner executes supervisor commands with an explicit environment.
@@ -34,6 +37,22 @@ func WithExecutable(executable func() (string, error)) Option {
 // but only when that link resolves to resolved now. A brew upgrade repoints
 // these links while cleanup deletes the old keg. Other paths are unchanged.
 func stableExecutable(resolved string) string {
+	opt, bin, rest := homebrewExecutable(resolved)
+	if opt == "" {
+		return resolved
+	}
+	for _, candidate := range []string{filepath.Join(opt, rest), bin} {
+		if candidate == "" {
+			continue
+		}
+		if target, err := filepath.EvalSymlinks(candidate); err == nil && target == resolved {
+			return candidate
+		}
+	}
+	return resolved
+}
+
+func homebrewExecutable(resolved string) (opt, bin, rest string) {
 	const kegDepth = 3 // formula, version and at least one entry inside the keg
 	parts := strings.Split(resolved, string(filepath.Separator))
 	for i := len(parts) - 1 - kegDepth; i >= 1; i-- {
@@ -41,19 +60,44 @@ func stableExecutable(resolved string) string {
 			continue
 		}
 		prefix := filepath.Join(append([]string{string(filepath.Separator)}, parts[1:i]...)...)
-		rest := filepath.Join(parts[i+kegDepth:]...)
-		candidates := []string{filepath.Join(prefix, "opt", parts[i+1], rest)}
+		rest = filepath.Join(parts[i+kegDepth:]...)
 		if dir := filepath.Dir(rest); dir == "bin" || dir == "libexec" {
-			candidates = append(candidates, filepath.Join(prefix, "bin", filepath.Base(rest)))
+			bin = filepath.Join(prefix, "bin", filepath.Base(rest))
 		}
-		for _, candidate := range candidates {
-			if target, err := filepath.EvalSymlinks(candidate); err == nil && target == resolved {
-				return candidate
-			}
-		}
-		return resolved
+		return filepath.Join(prefix, "opt", parts[i+1]), bin, rest
 	}
-	return resolved
+	return "", "", ""
+}
+
+// ServiceBinaryMatches allows a legacy Cellar path to migrate only to a stable
+// link for the same prefix, formula and executable, even after keg cleanup.
+func (*Host) ServiceBinaryMatches(saved, current string) (bool, error) {
+	if err := check.Roots([]string{saved, current}); err != nil {
+		return false, err
+	}
+	if saved == current {
+		return true, nil
+	}
+	resolved, err := filepath.EvalSymlinks(current)
+	if err != nil {
+		return false, err
+	}
+	previous, err := filepath.EvalSymlinks(saved)
+	if err == nil && previous == resolved {
+		return true, nil
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	return matchesHomebrewUpgrade(saved, current, resolved), nil
+}
+
+func matchesHomebrewUpgrade(saved, current, resolved string) bool {
+	oldOpt, oldBin, oldRest := homebrewExecutable(saved)
+	opt, bin, rest := homebrewExecutable(resolved)
+	samePackage := oldOpt != "" && oldOpt == opt
+	sameEntry := oldRest == rest || (oldBin != "" && oldBin == bin)
+	return samePackage && sameEntry && current != resolved && current == stableExecutable(resolved)
 }
 
 func execService(ctx context.Context, name string, args, env []string) (string, int, error) {

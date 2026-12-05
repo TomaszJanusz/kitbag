@@ -7,6 +7,10 @@ import "context"
 // KitBag's fixed unit names. timer selects the timer rather than the daemon.
 type Service interface {
 	ServiceLayout() (ServiceLayout, error)
+	// ServiceBinaryMatches compares a saved executable path with the current
+	// layout's executable. It accepts aliases of the same installed executable
+	// and upgrades from a removed package path to its verified stable link.
+	ServiceBinaryMatches(saved, current string) (bool, error)
 	ServiceControl(ctx context.Context, operation string, timer bool) error
 	ServiceInspect(ctx context.Context, timer bool) (ServiceStatus, error)
 	ServiceLinger(ctx context.Context) (bool, error)

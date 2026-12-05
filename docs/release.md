@@ -96,14 +96,16 @@ Each case (`--from-version` × `--variant`; the default runs all three variants)
    `<prefix>/bin/kitbag`, and the upgrade pours a new keg, swaps the
    `opt/kitbag` and `bin/kitbag` links with symlink plus `mv -T`, then deletes
    the old keg like `brew cleanup`.
-3. Runs no command that could restart anything and waits up to `--timeout`
-   seconds (default 300) until the unit is active, its `MainPID` changed, the
-   status API's `daemon_version` equals the candidate, and `kitbag service
-   status` reports neither a stale definition nor a missing executable, stable
-   for one more poll. It then asserts that `Last check` is newer than that moment
-   and that `kitbag doctor` has no FAIL and reports `daemon-version` and
-   `service` as OK. Symlink cases also assert that the unit now names the stable
-   `opt` link.
+3. Uses systemd queries and `kitbag service refresh --dry-run --json` to wait
+   up to `--timeout` seconds (default 300). The unit must be active with a new
+   `MainPID`, the daemon must report the candidate version, and the definition
+   must be current. The loaded `ExecStart` must name the installed executable
+   (the stable `opt` link for symlink cases), which must exist and be
+   executable. The observations must hold for one more poll. The script uses
+   Python 3 to read the old version and freshness timestamp directly from
+   the local API. After convergence, `kitbag doctor` must have no FAIL, report
+   `daemon-version` and `service` as OK, and leave the hands-off run without a
+   client recovery attempt.
 4. Asserts that `kitbag service install` says "already installed and up to date"
    without changing `MainPID`, and that `kitbag service refresh --dry-run --json`
    reports no change, rewrite or restart. Install persists the invoking shell's

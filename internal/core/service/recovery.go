@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/TomaszJanusz/kitbag/internal/platform"
 	"github.com/TomaszJanusz/kitbag/pkg/manifest"
 )
 
@@ -30,11 +31,11 @@ func (s Service) RecoverVersion(ctx context.Context, request RefreshRequest, now
 	if !newerBinary(request) || now.IsZero() {
 		return false, nil
 	}
-	report, err := s.Status(ctx)
-	if err != nil || !recoverable(report, request) {
+	layout, err := s.Host.ServiceLayout()
+	if err != nil {
 		return false, err
 	}
-	allowed, err := s.recoveryInputs()
+	allowed, err := s.recoveryInputs(ctx, request, layout)
 	if err != nil || !allowed {
 		return false, err
 	}
@@ -43,26 +44,36 @@ func (s Service) RecoverVersion(ctx context.Context, request RefreshRequest, now
 		return false, err
 	}
 	defer func() { err = errors.Join(err, lock.Unlock()) }()
-	return s.recoverVersion(ctx, request, now)
+	// Recheck the saved inputs and supervisor under the lock. Use the same
+	// layout for the refresh so a later lookup cannot substitute another path.
+	allowed, err = s.recoveryInputs(ctx, request, layout)
+	if err != nil || !allowed {
+		return false, err
+	}
+	return s.recoverVersion(ctx, request, now, layout)
 }
 
-func (s Service) recoveryInputs() (bool, error) {
-	current, err := s.Current("daemon", DefaultInterval)
-	if err != nil {
+func (s Service) recoveryInputs(ctx context.Context, request RefreshRequest, layout platform.ServiceLayout) (bool, error) {
+	report, err := s.status(ctx, layout)
+	if err != nil || !recoverable(report, request) {
 		return false, err
 	}
 	saved, err := s.saved()
-	if err != nil || filepath.Clean(current.Config) != filepath.Clean(saved.Config) {
-		return false, err
-	}
-	info, err := s.Host.Stat(current.Binary)
 	if err != nil {
 		return false, err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+	ownConfig, err := s.ownsConfig(saved.Config)
+	if err != nil || !ownConfig {
+		return false, err
+	}
+	info, err := s.Host.Stat(layout.Binary)
+	if err != nil {
+		return false, err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&executeBits == 0 {
 		return false, fs.ErrInvalid
 	}
-	return true, nil
+	return s.Host.ServiceBinaryMatches(saved.Binary, layout.Binary)
 }
 
 func newerBinary(r RefreshRequest) bool {
@@ -93,7 +104,7 @@ func recoverable(r Report, request RefreshRequest) bool {
 	return r.Manager == "launchd" && r.Loaded && r.Stale && r.BinaryMissing
 }
 
-func (s Service) recoverVersion(ctx context.Context, request RefreshRequest, now time.Time) (bool, error) {
+func (s Service) recoverVersion(ctx context.Context, request RefreshRequest, now time.Time, layout platform.ServiceLayout) (bool, error) {
 	dirs, err := s.Host.Dirs()
 	if err != nil {
 		return false, err
@@ -107,7 +118,7 @@ func (s Service) recoverVersion(ctx context.Context, request RefreshRequest, now
 	if err = s.saveVersionRecovery(path, record); err != nil {
 		return false, err
 	}
-	result, err := s.refresh(ctx, request)
+	result, err := s.refresh(ctx, request, layout)
 	if err != nil {
 		record.Error = err.Error()
 		return false, errors.Join(err, s.saveVersionRecovery(path, record))

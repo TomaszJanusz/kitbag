@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"path/filepath"
 	"testing"
 
 	"github.com/TomaszJanusz/kitbag/internal/platform"
@@ -17,6 +18,7 @@ func serviceContract(t *testing.T, h platform.Service) {
 	if layout.Binary == "" || layout.Directory == "" {
 		t.Fatal(layout)
 	}
+	serviceBinaryContract(t, h, layout.Binary)
 	mustNil(t, "enable", h.ServiceControl(t.Context(), "enable", false))
 	mustNil(t, "start", h.ServiceControl(t.Context(), "start", false))
 	status, err := h.ServiceInspect(t.Context(), false)
@@ -39,6 +41,19 @@ func serviceContract(t *testing.T, h platform.Service) {
 	cancel()
 	if err = h.ServiceControl(ctx, "start", false); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+
+func serviceBinaryContract(t *testing.T, h platform.Service, binary string) {
+	t.Helper()
+	match, err := h.ServiceBinaryMatches(binary, binary)
+	mustNil(t, "same installed path", err)
+	if !match {
+		t.Fatal("installed executable path did not match itself", binary)
+	}
+	_, err = h.ServiceBinaryMatches(filepath.Base(binary), binary)
+	if !errors.Is(err, fs.ErrInvalid) {
+		t.Fatal("relative saved executable path", err)
 	}
 }
 

@@ -61,10 +61,12 @@ New installed status/doctor/TUI clients automatically use
 [service.RecoverVersion](../internal/core/service/recovery.go), outside the
 process being stopped. Recovery reuses Refresh's saved-input rewrite and
 systemd reload/restart or launchd bootout/bootstrap sequence. It acts only on
-its own saved config, enabled daemon mode, a usable installed executable and a
-newer observed client version (or an older daemon without version metadata).
+its own saved config, enabled daemon mode, a usable executable matching the
+saved installation, and a newer observed client version (or an older daemon
+without version metadata). A separate executable copy cannot authorize repair.
 Matching versions, older clients, stopped/disabled jobs and timers are excluded.
-A loaded launchd job whose saved Cellar path is missing can also be repaired.
+A loaded launchd job whose saved Cellar path is missing can also be repaired
+through a verified stable link for the same Homebrew installation.
 
 A durable marker and refresh lock limit attempts to one per binary version per
 ten minutes, including failures. The pending notice lasts at most 150 seconds;

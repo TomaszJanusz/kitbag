@@ -13,6 +13,11 @@ func (*Host) ServiceLayout() (platform.ServiceLayout, error) {
 	return platform.ServiceLayout{}, unsupported("ServiceLayout")
 }
 
+// ServiceBinaryMatches is not implemented on Windows yet.
+func (*Host) ServiceBinaryMatches(string, string) (bool, error) {
+	return false, unsupported("ServiceBinaryMatches")
+}
+
 // ServiceControl is not implemented on Windows yet.
 func (*Host) ServiceControl(context.Context, string, bool) error {
 	return unsupported("ServiceControl")

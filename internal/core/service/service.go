@@ -288,10 +288,15 @@ func (s Service) Uninstall(ctx context.Context) error {
 // missing metadata file with existing units is stale and can be repaired by install.
 func (s Service) Status(ctx context.Context) (Report, error) {
 	layout, err := s.Host.ServiceLayout()
-	result := Report{ServiceSchema: 1, Manager: layout.Manager}
 	if err != nil {
-		return result, err
+		return Report{ServiceSchema: 1, Manager: layout.Manager}, err
 	}
+	return s.status(ctx, layout)
+}
+
+func (s Service) status(ctx context.Context, layout platform.ServiceLayout) (Report, error) {
+	result := Report{ServiceSchema: 1, Manager: layout.Manager}
+	var err error
 	if result.Installed, err = s.installed(layout); err != nil || !result.Installed {
 		return result, err
 	}
