@@ -24,25 +24,25 @@ kitbag agent edit <target-or-kind>/<name> [flags]
 ### Options
 
 ```
-      --all-hosts         Use the instance on every host
-      --dir string        New configuration directory below HOME (~/... or absolute)
-      --dry-run           Show the change, diff and commit message without writing
-  -h, --help              help for edit
-      --hosts strings     Use the instance only on these hosts (comma-separated)
-      --json              Print stable agent_change_schema=1 JSON (needs --yes or --dry-run)
-      --settings string   Merge the target's settings fragment into this instance: on or off
-      --yes               Apply without asking for confirmation
+      --all-hosts[=true|false]   Use the instance on every host
+      --dir string               New configuration directory below HOME (~/... or absolute)
+      --dry-run[=true|false]     Show the change, diff and commit message without writing
+  -h, --help[=true|false]        help for edit
+      --hosts strings            Use the instance only on these hosts (comma-separated)
+      --json[=true|false]        Print stable agent_change_schema=1 JSON (needs --yes or --dry-run)
+      --settings string          Merge the target's settings fragment into this instance: on or off
+      --yes[=true|false]         Apply without asking for confirmation
 ```
 
 ### Options inherited from parent commands
 
 ```
-      --config string        Machine configuration file (default: <config>/config.toml)
-      --git-backend string   Git backend: auto, system or embedded
-      --host string          Host override (before KITBAG_HOST and config host)
-      --mode string          Materialization mode: link or copy (before KITBAG_MODE and config)
-      --quiet                Suppress successful sync change output
-      --verbose              Show backend selection and working copy diagnostics
+      --config string          Machine configuration file (default: <config>/config.toml)
+      --git-backend string     Git backend: auto, system or embedded
+      --host string            Host override (before KITBAG_HOST and config host)
+      --mode string            Materialization mode: link or copy (before KITBAG_MODE and config)
+      --quiet[=true|false]     Suppress successful sync change output
+      --verbose[=true|false]   Show backend selection and working copy diagnostics
 ```
 
 ### SEE ALSO

@@ -24,21 +24,21 @@ kitbag agent remove <target-or-kind>/<name> [flags]
 ### Options
 
 ```
-      --dry-run   Show the change, diff and commit message without writing
-  -h, --help      help for remove
-      --json      Print stable agent_change_schema=1 JSON (needs --yes or --dry-run)
-      --yes       Apply without asking for confirmation
+      --dry-run[=true|false]   Show the change, diff and commit message without writing
+  -h, --help[=true|false]      help for remove
+      --json[=true|false]      Print stable agent_change_schema=1 JSON (needs --yes or --dry-run)
+      --yes[=true|false]       Apply without asking for confirmation
 ```
 
 ### Options inherited from parent commands
 
 ```
-      --config string        Machine configuration file (default: <config>/config.toml)
-      --git-backend string   Git backend: auto, system or embedded
-      --host string          Host override (before KITBAG_HOST and config host)
-      --mode string          Materialization mode: link or copy (before KITBAG_MODE and config)
-      --quiet                Suppress successful sync change output
-      --verbose              Show backend selection and working copy diagnostics
+      --config string          Machine configuration file (default: <config>/config.toml)
+      --git-backend string     Git backend: auto, system or embedded
+      --host string            Host override (before KITBAG_HOST and config host)
+      --mode string            Materialization mode: link or copy (before KITBAG_MODE and config)
+      --quiet[=true|false]     Suppress successful sync change output
+      --verbose[=true|false]   Show backend selection and working copy diagnostics
 ```
 
 ### SEE ALSO

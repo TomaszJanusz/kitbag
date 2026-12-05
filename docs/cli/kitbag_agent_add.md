@@ -24,28 +24,28 @@ kitbag agent add [flags]
 ### Options
 
 ```
-      --agent string      Agent kind: claude, codex, gemini or opencode
-      --all-hosts         Use the instance on every host
-      --dir string        Configuration directory below HOME (~/... or absolute)
-      --dry-run           Show the change, diff and commit message without writing
-  -h, --help              help for add
-      --hosts strings     Use the instance only on these hosts (comma-separated); default all hosts
-      --json              Print stable agent_change_schema=1 JSON (needs --yes or --dry-run)
-      --name string       Instance name (lowercase letters, digits, dots, underscores, hyphens)
-      --settings string   Merge the target's settings fragment into this instance: on or off
-      --target string     Target to add to when several use the kind
-      --yes               Apply without asking for confirmation
+      --agent string             Agent kind: claude, codex, gemini or opencode
+      --all-hosts[=true|false]   Use the instance on every host
+      --dir string               Configuration directory below HOME (~/... or absolute)
+      --dry-run[=true|false]     Show the change, diff and commit message without writing
+  -h, --help[=true|false]        help for add
+      --hosts strings            Use the instance only on these hosts (comma-separated); default all hosts
+      --json[=true|false]        Print stable agent_change_schema=1 JSON (needs --yes or --dry-run)
+      --name string              Instance name (lowercase letters, digits, dots, underscores, hyphens)
+      --settings string          Merge the target's settings fragment into this instance: on or off
+      --target string            Target to add to when several use the kind
+      --yes[=true|false]         Apply without asking for confirmation
 ```
 
 ### Options inherited from parent commands
 
 ```
-      --config string        Machine configuration file (default: <config>/config.toml)
-      --git-backend string   Git backend: auto, system or embedded
-      --host string          Host override (before KITBAG_HOST and config host)
-      --mode string          Materialization mode: link or copy (before KITBAG_MODE and config)
-      --quiet                Suppress successful sync change output
-      --verbose              Show backend selection and working copy diagnostics
+      --config string          Machine configuration file (default: <config>/config.toml)
+      --git-backend string     Git backend: auto, system or embedded
+      --host string            Host override (before KITBAG_HOST and config host)
+      --mode string            Materialization mode: link or copy (before KITBAG_MODE and config)
+      --quiet[=true|false]     Suppress successful sync change output
+      --verbose[=true|false]   Show backend selection and working copy diagnostics
 ```
 
 ### SEE ALSO

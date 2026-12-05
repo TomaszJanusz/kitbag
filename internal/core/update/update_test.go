@@ -5,13 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/sha256"
-	"crypto/x509"
-	"encoding/base64"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -21,13 +15,11 @@ import (
 	"testing"
 
 	"github.com/TomaszJanusz/kitbag/internal/platform/fake"
-	"github.com/TomaszJanusz/kitbag/internal/releasesig"
 )
 
 type fixture struct {
 	host    *fake.Host
 	files   map[string][]byte
-	key     *ecdsa.PrivateKey
 	service Service
 	execs   int
 }
@@ -46,15 +38,14 @@ func setup(t *testing.T) *fixture {
 	must(t, f.host.MkdirAll(filepath.Dir(binary), binaryPerm))
 	must(t, f.host.WriteAtomic(binary, []byte("old executable"), binaryPerm))
 	must(t, f.host.WriteAtomic(filepath.Join(filepath.Dir(binary), "kitbag.install-source"), []byte("release-archive\n"), binaryPerm))
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	must(t, err)
-	f.key = key
-	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
-	must(t, err)
-	verify, err := releasesig.Verifier(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
-	must(t, err)
 	f.service = Service{
-		FS: f.host, Binary: binary, Current: "1.0.0", OS: "linux", Arch: "amd64", BaseURL: "https://release.invalid", Verify: verify,
+		FS: f.host, Binary: binary, Current: "1.0.0", OS: "linux", Arch: "amd64", BaseURL: "https://release.invalid",
+		Verify: func(checksums, bundle []byte, channel, version string) error {
+			if !bytes.Equal(bundle, stubBundle(checksums, channel, version)) {
+				return fs.ErrInvalid
+			}
+			return nil
+		},
 		Probe: func(context.Context, string) (string, error) { return "kitbag 2.0.0", nil },
 		Exec: func(_ context.Context, path string, args []string) error {
 			f.execs++
@@ -93,19 +84,22 @@ func archive(t *testing.T, binary []byte) []byte {
 
 func (f *fixture) release(t *testing.T, version, channel string, data []byte) {
 	t.Helper()
-	base := "/latest/download/"
+	discovery, base := "/latest/download/", "/download/v"+version+"/"
 	if channel == "nightly" {
-		base = "/download/nightly/"
+		discovery, base = "/download/nightly/", "/download/nightly/"
 	}
 	name := "kitbag_" + version + "_linux_amd64.tar.gz"
-	f.files[base+"kitbag-update.json"] = []byte(fmt.Sprintf(`{"version":%q,"channel":%q}`, version, channel))
-	checksums := []byte(fmt.Sprintf("%x  %s\n", sha256.Sum256(data), name))
-	digest := sha256.Sum256(checksums)
-	signature, err := ecdsa.SignASN1(rand.Reader, f.key, digest[:])
-	must(t, err)
-	f.files[base+"checksums.txt"] = checksums
-	f.files[base+"checksums.txt.sig"] = []byte(base64.StdEncoding.EncodeToString(signature))
+	meta := fmt.Appendf(nil, `{"version":%q,"channel":%q}`, version, channel)
+	checksums := fmt.Appendf(nil, "%x  %s\n%x  %s\n", sha256.Sum256(data), name, sha256.Sum256(meta), metadataName)
+	f.files[discovery+metadataName] = meta
+	f.files[base+checksumName] = checksums
+	f.files[base+bundleName] = stubBundle(checksums, channel, version)
 	f.files[base+name] = data
+}
+
+// stubBundle lets policy tests check the verifier inputs independently of Sigstore.
+func stubBundle(checksums []byte, channel, version string) []byte {
+	return fmt.Appendf(nil, "%x %s %s", sha256.Sum256(checksums), channel, version)
 }
 
 func (f *fixture) assertBinary(t *testing.T, want string) {
@@ -155,14 +149,15 @@ func TestRejectedDownloads(t *testing.T) {
 }
 
 func rejectedDownloads() map[string]func(*testing.T, *fixture) {
-	const base = "/latest/download/"
+	const base = "/download/v2.0.0/"
+	const discovery = "/latest/download/"
 	return map[string]func(*testing.T, *fixture){
 		"tampered archive": func(t *testing.T, f *fixture) {
 			t.Helper()
 			f.files[base+"kitbag_2.0.0_linux_amd64.tar.gz"] = archive(t, []byte("malicious executable"))
 		},
-		"bad signature": func(_ *testing.T, f *fixture) {
-			f.files[base+"checksums.txt.sig"] = []byte(base64.StdEncoding.EncodeToString([]byte("bad signature")))
+		"bad bundle": func(_ *testing.T, f *fixture) {
+			f.files[base+bundleName] = []byte("bad bundle")
 		},
 		"truncated": func(t *testing.T, f *fixture) {
 			t.Helper()
@@ -170,16 +165,22 @@ func rejectedDownloads() map[string]func(*testing.T, *fixture) {
 			f.release(t, "2.0.0", "stable", data[:len(data)-1])
 		},
 		"wrong channel": func(_ *testing.T, f *fixture) {
-			f.files[base+"kitbag-update.json"] = []byte(`{"version":"2.0.0-nightly.1","channel":"nightly"}`)
+			f.files[discovery+metadataName] = []byte(`{"version":"2.0.0-nightly.1","channel":"nightly"}`)
 		},
-		"bad metadata": func(_ *testing.T, f *fixture) { f.files[base+"kitbag-update.json"] = []byte(`{`) },
+		"tampered discovery metadata": func(_ *testing.T, f *fixture) {
+			f.files[discovery+metadataName] = []byte(`{"version":"2.0.0", "channel":"stable"}`)
+		},
+		"oversized bundle": func(_ *testing.T, f *fixture) {
+			f.files[base+bundleName] = make([]byte, bundleLimit+1)
+		},
+		"bad metadata": func(_ *testing.T, f *fixture) { f.files[discovery+metadataName] = []byte(`{`) },
 		"invalid version": func(_ *testing.T, f *fixture) {
-			f.files[base+"kitbag-update.json"] = []byte(`{"version":"../bad","channel":"stable"}`)
+			f.files[discovery+metadataName] = []byte(`{"version":"../bad","channel":"stable"}`)
 		},
 		"missing archive":   func(_ *testing.T, f *fixture) { delete(f.files, base+"kitbag_2.0.0_linux_amd64.tar.gz") },
-		"missing signature": func(_ *testing.T, f *fixture) { delete(f.files, base+"checksums.txt.sig") },
-		"missing checksums": func(_ *testing.T, f *fixture) { delete(f.files, base+"checksums.txt") },
-		"missing metadata":  func(_ *testing.T, f *fixture) { delete(f.files, base+"kitbag-update.json") },
+		"missing bundle":    func(_ *testing.T, f *fixture) { delete(f.files, base+bundleName) },
+		"missing checksums": func(_ *testing.T, f *fixture) { delete(f.files, base+checksumName) },
+		"missing metadata":  func(_ *testing.T, f *fixture) { delete(f.files, discovery+metadataName) },
 	}
 }
 
@@ -194,6 +195,7 @@ func TestUpdateModesAndChannels(t *testing.T) {
 		{name: "downgrade", current: "3.0.0", next: "2.0.0", channel: "stable", fail: true},
 		{name: "invalid current", current: "dev", next: "2.0.0", channel: "stable", fail: true},
 		{name: "nightly", current: "1.0.0", next: "2.0.0-nightly.1", channel: "nightly", check: true},
+		{name: "stable with build metadata", current: "1.0.0", next: "2.0.0+build", channel: "stable", fail: true},
 		{name: "stable in nightly", current: "1.0.0", next: "2.0.0", channel: "nightly", check: true, fail: true},
 		{name: "unknown channel", current: "1.0.0", next: "2.0.0", channel: "beta", fail: true},
 	} {

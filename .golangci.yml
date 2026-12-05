@@ -84,6 +84,11 @@ linters:
             # KIT-30: OS file notifications, confined to platform/watch below.
             - github.com/fsnotify/fsnotify$
             - github.com/TomaszJanusz/kitbag/
+            # KIT-84: keyless bundle verification, confined to releasesig below.
+            - github.com/sigstore/sigstore-go/pkg/bundle$
+            - github.com/sigstore/sigstore-go/pkg/fulcio/certificate$
+            - github.com/sigstore/sigstore-go/pkg/root$
+            - github.com/sigstore/sigstore-go/pkg/verify$
             - golang.org/x/sys/
             # KIT-22: Go Git operations and SSH agent authentication, confined below.
             - github.com/go-git/go-git/v5/
@@ -245,10 +250,10 @@ linters:
             - pkg: net/http
               desc: Release HTTP belongs only in internal/releasehttp.
         release-signature:
-          # KIT-31: standard-library cosign ECDSA verification has no external dependency.
+          # KIT-84: only releasesig may import the Sigstore verifier.
           files: ["$all", "!$test", "!**/internal/releasesig/*.go"]
           deny:
-            - pkg: crypto/ecdsa
+            - pkg: github.com/sigstore/sigstore-go/
               desc: Release signature verification belongs only in internal/releasesig.
         core:
           # The policy layer must not depend on command or UI renderers/models,

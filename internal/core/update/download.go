@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io/fs"
 	"path"
@@ -18,8 +17,13 @@ import (
 const (
 	metadataLimit int64 = 16 << 10
 	checksumLimit int64 = 1 << 20
+	bundleLimit   int64 = 1 << 20
 	archiveLimit  int64 = 64 << 20
 	binaryLimit   int64 = 128 << 20
+
+	metadataName = "kitbag-update.json"
+	checksumName = "checksums.txt"
+	bundleName   = "checksums.txt.sigstore.json"
 )
 
 type (
@@ -34,11 +38,12 @@ type (
 )
 
 func (s Service) download(ctx context.Context, channel string) (artifact, error) {
-	base := strings.TrimRight(s.BaseURL, "/") + "/latest/download"
+	root := strings.TrimRight(s.BaseURL, "/")
+	base := root + "/latest/download"
 	if channel == "nightly" {
-		base = strings.TrimRight(s.BaseURL, "/") + "/download/nightly"
+		base = root + "/download/nightly"
 	}
-	data, err := s.Fetch(ctx, base+"/kitbag-update.json", metadataLimit)
+	data, err := s.Fetch(ctx, base+"/"+metadataName, metadataLimit)
 	if err != nil {
 		return artifact{}, err
 	}
@@ -49,15 +54,23 @@ func (s Service) download(ctx context.Context, channel string) (artifact, error)
 	if err = validateRelease(meta, channel); err != nil {
 		return artifact{}, err
 	}
-	return s.downloadArchive(ctx, base, meta)
-}
-
-func (s Service) downloadArchive(ctx context.Context, base string, meta metadata) (artifact, error) {
-	checksums, err := s.signedChecksums(ctx, base)
+	// Latest is only a discovery alias. Fetch the stable payload by version
+	// so a publication during an update cannot change the selected release.
+	if channel == "stable" {
+		base = root + "/download/v" + meta.Version
+	}
+	checksums, err := s.signedChecksums(ctx, base, meta)
 	if err != nil {
 		return artifact{}, err
 	}
-	name := fmt.Sprintf("kitbag_%s_%s_%s.tar.gz", meta.Version, s.OS, s.Arch)
+	if err = verifyChecksum(checksums, metadataName, data); err != nil {
+		return artifact{}, err
+	}
+	return s.downloadArchive(ctx, base, meta.Version, checksums)
+}
+
+func (s Service) downloadArchive(ctx context.Context, base, version string, checksums []byte) (artifact, error) {
+	name := fmt.Sprintf("kitbag_%s_%s_%s.tar.gz", version, s.OS, s.Arch)
 	expected, err := checksum(checksums, name)
 	if err != nil {
 		return artifact{}, err
@@ -66,12 +79,11 @@ func (s Service) downloadArchive(ctx context.Context, base string, meta metadata
 	if err != nil {
 		return artifact{}, err
 	}
-	sum := sha256.Sum256(archive)
-	if hex.EncodeToString(sum[:]) != expected {
-		return artifact{}, errors.New("archive checksum mismatch")
+	if !matchesChecksum(archive, expected) {
+		return artifact{}, fmt.Errorf("checksum mismatch for %s", name)
 	}
 	binary, err := unpack(archive)
-	return artifact{version: meta.Version, binary: binary}, err
+	return artifact{version: version, binary: binary}, err
 }
 
 func validateRelease(meta metadata, channel string) error {
@@ -79,7 +91,11 @@ func validateRelease(meta metadata, channel string) error {
 	if err := (&manifest.Manifest{}).CheckVersion(meta.Version); err != nil {
 		return err
 	}
-	_, prerelease, _ := strings.Cut(strings.Split(meta.Version, "+")[0], "-")
+	version, _, hasBuild := strings.Cut(meta.Version, "+")
+	if hasBuild {
+		return fmt.Errorf("release version includes build metadata: %w", fs.ErrInvalid)
+	}
+	_, prerelease, _ := strings.Cut(version, "-")
 	if meta.Channel != channel || channel == "stable" && prerelease != "" || channel == "nightly" && !strings.HasPrefix(prerelease, "nightly.") {
 		return fmt.Errorf("release does not match requested channel %s: %w", channel, fs.ErrInvalid)
 	}
@@ -95,26 +111,42 @@ func checksum(data []byte, name string) (string, error) {
 		}
 		decoded, err := hex.DecodeString(fields[0])
 		if err != nil || len(decoded) != sha256.Size || found != "" {
-			return "", errors.New("invalid or duplicate archive checksum")
+			return "", fmt.Errorf("invalid or duplicate checksum for %s", name)
 		}
 		found = strings.ToLower(fields[0])
 	}
 	if found == "" {
-		return "", errors.New("archive missing from signed checksums")
+		return "", fmt.Errorf("%s missing from signed checksums", name)
 	}
 	return found, nil
 }
 
-func (s Service) signedChecksums(ctx context.Context, base string) ([]byte, error) {
-	data, err := s.Fetch(ctx, base+"/checksums.txt", checksumLimit)
+func verifyChecksum(checksums []byte, name string, data []byte) error {
+	expected, err := checksum(checksums, name)
+	if err != nil {
+		return err
+	}
+	if !matchesChecksum(data, expected) {
+		return fmt.Errorf("checksum mismatch for %s", name)
+	}
+	return nil
+}
+
+func matchesChecksum(data []byte, expected string) bool {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]) == expected
+}
+
+func (s Service) signedChecksums(ctx context.Context, base string, meta metadata) ([]byte, error) {
+	data, err := s.Fetch(ctx, base+"/"+checksumName, checksumLimit)
 	if err != nil {
 		return nil, err
 	}
-	signature, err := s.Fetch(ctx, base+"/checksums.txt.sig", checksumLimit)
+	bundle, err := s.Fetch(ctx, base+"/"+bundleName, bundleLimit)
 	if err != nil {
 		return nil, err
 	}
-	if err = s.Verify(data, signature); err != nil {
+	if err = s.Verify(data, bundle, meta.Channel, meta.Version); err != nil {
 		return nil, fmt.Errorf("release signature: %w", err)
 	}
 	return data, nil

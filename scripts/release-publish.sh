@@ -32,7 +32,7 @@ if [[ "$NIGHTLY" == true ]]; then
   else
     gh release create nightly --target "$SOURCE_SHA" --prerelease --latest=false \
       --title "Nightly $(jq -r .version kitbag-update.json)" \
-      --notes 'Manual nightly channel. Verify checksums, keyless identity and SLSA provenance before installation. Self-update keyless support is pending; see docs/release.md.'
+      --notes 'Manual nightly channel. Verify checksums, keyless identity and SLSA provenance before installation. See docs/release.md for verification instructions.'
   fi
   # Only the mutable nightly alias moves. Stable version tags are never edited.
   gh api --method PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$SOURCE_SHA" -F force=true >/dev/null

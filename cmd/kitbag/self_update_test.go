@@ -7,13 +7,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/sha256"
-	"crypto/x509"
-	"encoding/base64"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -31,7 +25,6 @@ import (
 	"github.com/TomaszJanusz/kitbag/internal/platform"
 	"github.com/TomaszJanusz/kitbag/internal/platform/fake"
 	"github.com/TomaszJanusz/kitbag/internal/releasehttp"
-	"github.com/TomaszJanusz/kitbag/internal/releasesig"
 )
 
 func updateMust(t *testing.T, err error) {
@@ -43,7 +36,7 @@ func updateMust(t *testing.T, err error) {
 
 type localRelease struct {
 	files  map[string][]byte
-	verify func([]byte, []byte) error
+	verify func([]byte, []byte, string, string) error
 }
 
 func fakeRelease(t *testing.T, binary []byte) localRelease {
@@ -57,21 +50,22 @@ func fakeRelease(t *testing.T, binary []byte) localRelease {
 	updateMust(t, tw.Close())
 	updateMust(t, gz.Close())
 	name := fmt.Sprintf("kitbag_2.0.0_%s_%s.tar.gz", runtime.GOOS, runtime.GOARCH)
-	checksum := []byte(fmt.Sprintf("%x  %s\n", sha256.Sum256(out.Bytes()), name))
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	updateMust(t, err)
-	digest := sha256.Sum256(checksum)
-	signature, err := ecdsa.SignASN1(rand.Reader, key, digest[:])
-	updateMust(t, err)
-	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
-	updateMust(t, err)
-	verify, err := releasesig.Verifier(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
-	updateMust(t, err)
+	meta := []byte(`{"version":"2.0.0","channel":"stable"}`)
+	checksums := fmt.Appendf(nil, "%x  %s\n%x  kitbag-update.json\n", sha256.Sum256(out.Bytes()), name, sha256.Sum256(meta))
+	digest := sha256.Sum256(checksums)
+	verify := func(data, stub []byte, channel, version string) error {
+		sum := sha256.Sum256(data)
+		if !bytes.Equal(sum[:], stub) || channel != "stable" || version != "2.0.0" {
+			return fs.ErrInvalid
+		}
+		return nil
+	}
+	const tagBase = "/download/v2.0.0/"
 	return localRelease{verify: verify, files: map[string][]byte{
-		"/latest/download/kitbag-update.json": []byte(`{"version":"2.0.0","channel":"stable"}`),
-		"/latest/download/checksums.txt":      checksum,
-		"/latest/download/checksums.txt.sig":  []byte(base64.StdEncoding.EncodeToString(signature)),
-		"/latest/download/" + name:            out.Bytes(),
+		"/latest/download/kitbag-update.json":   meta,
+		tagBase + "checksums.txt":               checksums,
+		tagBase + "checksums.txt.sigstore.json": digest[:],
+		tagBase + name:                          out.Bytes(),
 	}}
 }
 

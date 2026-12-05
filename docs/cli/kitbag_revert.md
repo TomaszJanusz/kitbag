@@ -13,23 +13,23 @@ kitbag revert [flags]
 ### Options
 
 ```
-      --dry-run   Print the revert plan without changing anything
-      --force     Move destinations changed since aside to a backup instead of skipping them
-  -h, --help      help for revert
-      --json      With --dry-run or --list, print stable JSON
-      --list      List journaled plans, newest first
-      --to int    Revert the latest n journaled plans (see --list) (default 1)
+      --dry-run[=true|false]   Print the revert plan without changing anything
+      --force[=true|false]     Move destinations changed since aside to a backup instead of skipping them
+  -h, --help[=true|false]      help for revert
+      --json[=true|false]      With --dry-run or --list, print stable JSON
+      --list[=true|false]      List journaled plans, newest first
+      --to int                 Revert the latest n journaled plans (see --list) (default 1)
 ```
 
 ### Options inherited from parent commands
 
 ```
-      --config string        Machine configuration file (default: <config>/config.toml)
-      --git-backend string   Git backend: auto, system or embedded
-      --host string          Host override (before KITBAG_HOST and config host)
-      --mode string          Materialization mode: link or copy (before KITBAG_MODE and config)
-      --quiet                Suppress successful sync change output
-      --verbose              Show backend selection and working copy diagnostics
+      --config string          Machine configuration file (default: <config>/config.toml)
+      --git-backend string     Git backend: auto, system or embedded
+      --host string            Host override (before KITBAG_HOST and config host)
+      --mode string            Materialization mode: link or copy (before KITBAG_MODE and config)
+      --quiet[=true|false]     Suppress successful sync change output
+      --verbose[=true|false]   Show backend selection and working copy diagnostics
 ```
 
 ### SEE ALSO

@@ -78,58 +78,81 @@ changing signature trust. HTTPS is required except for loopback HTTP. Redirects
 follow the same rule. Requests have a two-minute timeout, context cancellation,
 a ten-redirect limit and response size limits.
 
-`--channel stable` (default) reads `<base>/latest/download/kitbag-update.json`.
-`--channel nightly` reads `<base>/download/nightly/kitbag-update.json`.
-Metadata is a small JSON object, for example:
+`--channel stable` (default) discovers a version through
+`<base>/latest/download/kitbag-update.json`, then fetches its checksums, bundle
+and archive from `<base>/download/v<version>/`. The mutable latest alias is used
+only for discovery. `--channel nightly` uses `<base>/download/nightly/` for all
+assets. Metadata contains the version and channel.
 
 ```json
 {"version":"1.2.3","channel":"stable"}
 ```
 
-Stable rejects prereleases; nightly requires a `nightly.` prerelease such as
-`1.3.0-nightly.20261025`. Other channels fail. The selected download directory
-must also contain:
+Stable requires a plain `MAJOR.MINOR.PATCH` version. Nightly requires a
+`nightly.` prerelease such as `1.3.0-nightly.20261025`. The updater authenticates
+the exact discovery JSON bytes against the signed manifest before fetching the
+archive. This binds the channel and version even when the signer ran from
+`main` and catches metadata and asset mismatches during nightly publication.
 
-- `kitbag_<version>_<GOOS>_<GOARCH>.tar.gz`, with one regular root entry `kitbag`.
-  Other entries are skipped, never extracted to disk; links cannot supply the
-  executable. Expanded executable size is limited to 128 MiB, download to 64 MiB.
-- `checksums.txt`, SHA-256 lines of the form `<hex>  <archive filename>`.
-  The selected archive must have exactly one valid checksum line.
-- `checksums.txt.sig`, the base64 detached cosign signature over the exact
-  checksum file bytes.
+- `checksums.txt.sigstore.json` is the Sigstore bundle for the exact bytes
+  of `checksums.txt`. The manifest and bundle are each limited to 1 MiB.
+- `checksums.txt` must contain one valid SHA-256 line each for the discovery JSON
+  (limited to 16 KiB) and the selected archive.
+- `kitbag_<version>_<GOOS>_<GOARCH>.tar.gz` must match its hash and contain one
+  regular root entry `kitbag`. Other entries are skipped. The archive is limited
+  to 64 MiB and the expanded executable to 128 MiB.
 
-The archive name binds the version, platform and channel-specific prerelease
-to signed checksums. Untrusted discovery metadata cannot select an unsigned
-archive or rename one across channels. An older advertised version is an
-error; no channel switch silently downgrades. Matching versions are verified
-but not installed. Replay of a still-newer signed release is possible; this
-protocol authenticates releases, without asserting transparency-log freshness.
+An older advertised version is an error. Matching versions are verified without
+replacement. A mirror can still replay a complete, newer signed release or
+withhold an update. Neither the GitHub alias nor the bundled log checkpoint
+proves which release is latest.
 
 ## Signature trust and release integration
 
-`internal/releasesig` implements minimal offline verification using Go's
-standard-library ECDSA P-256 / SHA-256 / ASN.1 verifier and a pinned PEM
-SubjectPublicKeyInfo public key. This is the detached key-based cosign blob
-format, not keyless certificate verification. See the upstream
-[cosign sign-blob reference](https://github.com/sigstore/cosign/blob/main/doc/cosign_sign-blob.md)
-and [self-managed keys](https://docs.sigstore.dev/cosign/key_management/overview/).
-The release signer must produce the detached signature (`--output-signature`)
-over `checksums.txt`, using its managed P-256 key and SHA-256. No cosign
-subprocess, downloaded public key, certificate, online trust service or new Go
-module is needed for verification. Go and cosign tooling remain pinned in
-`mise.toml`. Depguard confines production HTTP to `internal/releasehttp` and
-ECDSA verification to `internal/releasesig`.
+The exactly pinned [sigstore-go verifier](https://github.com/sigstore/sigstore-go/blob/v1.4.1/docs/verification.md)
+verifies the checksum signature, the Fulcio code-signing certificate chain,
+at least one certificate transparency SCT and a trusted Rekor inclusion proof
+with its signed checkpoint. At least one authenticated observer timestamp
+(a Rekor signed entry timestamp or RFC 3161 timestamp) anchors verification
+within the signing certificate's validity period.
 
-**Production trust is not provisioned in this development repository.**
-The [release pipeline](release.md#artifacts-and-trust) uses keyless cosign bundles,
-which this key-based verifier cannot verify. Before publishing an updater-enabled
-release, a reviewed verifier migration must resolve that trust-model conflict;
-no long-lived project signing secret is permitted. The pipeline already emits
-matching archive names, stamps, checksums and discovery metadata. The current
-empty `releasePublicKey` value fails closed. No runtime flag/environment variable can replace this trust anchor.
-This task creates no production key, release or signature. Tests generate
-fixture-only keys in memory. Key rotation needs a reviewed release containing
-the replacement public key, distributed through the existing trusted path.
+The certificate must use issuer `https://token.actions.githubusercontent.com`
+and GitHub repository ID `1432346053`. The subject and build configuration URI
+must match the following workflow paths under
+`https://github.com/TomaszJanusz/kitbag/.github/workflows/`.
+
+| Channel | Certificate subject | Build configuration URI |
+| --- | --- | --- |
+| Stable via Release Please | `release.yml@refs/heads/main` | `release-please.yml@refs/heads/main` |
+| Stable via tag | `release.yml@refs/tags/v<version>` | `release.yml@refs/tags/v<version>` |
+| Nightly | `release.yml@refs/heads/main` | `release-nightly.yml@refs/heads/main` |
+
+### Trust snapshot and rotation
+
+The updater embeds the Sigstore Public Good `trusted_root.json` target with
+Fulcio CAs and Rekor, certificate transparency and timestamp authority keys.
+The snapshot was obtained on 2026-12-05 from the
+[Public Good TUF repository](https://tuf-repo-cdn.sigstore.dev) via the pinned
+sigstore-go client's default bootstrap root (version 16). Its SHA-256 is
+`6494e21ea73fa7ee769f85f57d5a3e6a08725eae1e38c755fc3517c9e6bc0b66`.
+
+For a reviewed refresh, use the pinned library's `tuf.DefaultOptions()` with
+`WithDisableLocalCache()`, create a client with `tuf.New`, and retrieve the
+verified bytes using `client.GetTarget("trusted_root.json")`. Review the
+key and validity-period changes, retain the exact authenticated target bytes in
+`internal/releasesig/trusted-root.json`, update the recorded date and digest,
+and verify current and retained release fixtures before shipping. Follow the
+[upstream TUF bootstrap](https://github.com/sigstore/sigstore-go/blob/v1.4.1/pkg/tuf/options.go)
+when updating the client or its root.
+
+After asset download, verification uses only the bundle and the embedded
+snapshot. It performs no online trust refresh, revocation lookup or
+transparency-log freshness check. Existing binaries keep their pinned trust
+until upgraded. If rotated trust material prevents a binary from authenticating
+a release, install a fresh KitBag through an independently verified distribution
+path. A release mirror cannot supply replacement trust material. Depguard
+confines the verifier to `internal/releasesig` and release HTTP to
+`internal/releasehttp`.
 
 ## Replacement and recovery
 
@@ -150,8 +173,8 @@ interrupted-update evidence. After confirmation the process re-execs
 `kitbag version`. A re-exec failure leaves the confirmed new binary installed
 and returns an error. Windows runtime support remains deferred.
 
-Tests use in-memory platform faults, signed fixture releases on `httptest`,
-and a real temp-directory replacement of a copied test executable, including
-execution of that replacement before backup cleanup. Re-exec is injected so
-tests never replace the test runner process. Production signing, packaging,
-public release compatibility, and actual process replacement are not exercised.
+Tests use the published v0.1.3 checksum manifest and bundle to exercise the
+production verification policy offline. Policy and replacement tests inject the
+verifier and cover in-memory platform faults, a loopback release server and a
+real temp-directory replacement of a copied test executable. Re-exec is
+injected so tests never replace the test runner process.
