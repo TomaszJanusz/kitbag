@@ -160,28 +160,20 @@ each listed artifact. SLSA's isolated generic generator binds all of these files
 (including the manifest and bundle) to `kitbag.intoto.jsonl` provenance. The
 publishing job verifies every subject using the pinned `slsa-verifier` first.
 
-**Self-update compatibility is blocked.** `internal/releasesig` currently
-accepts a base64 detached ECDSA P-256 signature in `checksums.txt.sig`, checked
-against the empty, fail-closed `releasePublicKey` constant. A keyless bundle is
-not that format. Publishing a pretend `.sig` or pinning an ephemeral Fulcio key
-would not make this secure. This pipeline emits the required keyless bundle and
-leaves the verifier and trust anchor unchanged; `kitbag self-update` cannot
-verify these releases yet. Verify downloads manually as below. Do not advertise
-an updater-enabled release until the follow-up trust design is implemented.
-
-The smallest compatible direction is to extend `internal/releasesig` with an
-exactly pinned `sigstore-go`, confine it with depguard, load the bundle with
-bounded HTTP, and pin the expected GitHub workflow identity and issuer in the
-binary. This requires reviewed TUF trust-root/bootstrap and offline/freshness
-policy, certificate and log-proof validation, channel/version binding and
-negative tests for wrong identities, issuers, subjects and tampering. It is
-larger than a pipeline change and remains an open maintainer decision. A
-long-lived project signing key in a GitHub secret is explicitly excluded.
+Direct self-update authenticates the bundle and signed metadata with the
+embedded Sigstore Public Good trust snapshot and a channel-specific GitHub
+workflow policy. See the [updater trust and rotation policy](self-update.md#signature-trust-and-release-integration)
+before changing signing workflows or trust material.
+Before upload, the publishing job also runs the updater's production verifier
+against the generated manifest and bundle for the selected channel and version.
+A trust rotation or workflow change that the updater cannot verify blocks publication.
 
 ## Verify a download
 
-Download the selected release's four archives, SBOMs, metadata, `checksums.txt`,
-`checksums.txt.sigstore.json`, and `kitbag.intoto.jsonl` into an empty directory.
+Download `checksums.txt`, `checksums.txt.sigstore.json`, and `kitbag.intoto.jsonl`
+into an empty directory. After authenticating the manifest, download every file
+named in it, including archives, SBOMs, metadata, `install.sh`, `.deb` and `.rpm`
+packages, before running the full checksum check below.
 Use the pinned tools from a trusted checkout with `mise exec --`:
 
 ```sh
@@ -242,7 +234,7 @@ Treat that set as mutable: concurrent downloads during replacement may fail
 verification and should be downloaded again as a complete set. The build's
 exact source commit is recorded in provenance; the alias is not a trust anchor.
 Old versioned archives may remain attached; only the current signed checksum
-manifest describes the current nightly. Self-update's future nightly discovery
+manifest describes the current nightly. Self-update's nightly discovery
 path is `/download/nightly/kitbag-update.json`; stable uses
 `/latest/download/kitbag-update.json`.
 
@@ -296,7 +288,7 @@ attestations would change the required verifier and needs a separate decision.
 
 Keyless signing has no project private key to rotate. Changing repository,
 workflow path or ref changes certificate identity: update verification guidance
-and the future binary's trust policy through the existing trusted distribution
+and the updater's trust policy through the existing trusted distribution
 path. Review cosign/Sigstore trust-root and generator/verifier updates together;
 never download a replacement trust anchor from the artifact being verified.
 

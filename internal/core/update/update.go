@@ -19,7 +19,7 @@ type Fetch func(context.Context, string, int64) ([]byte, error)
 type Service struct {
 	FS                                 platform.FS
 	Fetch                              Fetch
-	Verify                             func(checksums, signature []byte) error
+	Verify                             func(checksums, bundle []byte, channel, version string) error
 	Probe                              func(context.Context, string) (string, error)
 	Exec                               func(context.Context, string, []string) error
 	Binary, Current, OS, Arch, BaseURL string

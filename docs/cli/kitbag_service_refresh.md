@@ -13,20 +13,20 @@ kitbag service refresh [flags]
 ### Options
 
 ```
-      --dry-run   Report changes without writing or restarting
-  -h, --help      help for refresh
-      --json      Print stable service_schema=1 JSON
+      --dry-run[=true|false]   Report changes without writing or restarting
+  -h, --help[=true|false]      help for refresh
+      --json[=true|false]      Print stable service_schema=1 JSON
 ```
 
 ### Options inherited from parent commands
 
 ```
-      --config string        Machine configuration file (default: <config>/config.toml)
-      --git-backend string   Git backend: auto, system or embedded
-      --host string          Host override (before KITBAG_HOST and config host)
-      --mode string          Materialization mode: link or copy (before KITBAG_MODE and config)
-      --quiet                Suppress successful sync change output
-      --verbose              Show backend selection and working copy diagnostics
+      --config string          Machine configuration file (default: <config>/config.toml)
+      --git-backend string     Git backend: auto, system or embedded
+      --host string            Host override (before KITBAG_HOST and config host)
+      --mode string            Materialization mode: link or copy (before KITBAG_MODE and config)
+      --quiet[=true|false]     Suppress successful sync change output
+      --verbose[=true|false]   Show backend selection and working copy diagnostics
 ```
 
 ### SEE ALSO

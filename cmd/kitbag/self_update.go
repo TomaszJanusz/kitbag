@@ -14,10 +14,6 @@ import (
 
 const releaseBaseURL = "https://github.com/TomaszJanusz/kitbag/releases"
 
-// Keyless release bundles need a reviewed verifier migration; see docs/release.md.
-// Empty trust fails closed. Never use a generated fixture key for production.
-const releasePublicKey = ""
-
 func (c *commandLine) selfUpdateCommand() *cobra.Command {
 	return c.updateCommand(c.selfUpdateService)
 }
@@ -64,17 +60,10 @@ func (c *commandLine) selfUpdateService() (update.Service, error) {
 		FS: c.host, Binary: binary, Current: toolVersion(), OS: runtime.GOOS, Arch: runtime.GOARCH,
 		BaseURL: releaseBaseURL, Fetch: releasehttp.New().Fetch,
 		Probe: platform.ProbeExecutable, Exec: platform.Reexec,
+		Verify: releasesig.Verify,
 	}
 	if base, ok := c.host.LookupEnv("KITBAG_RELEASE_BASE_URL"); ok {
 		service.BaseURL = base
 	}
-	service.Verify = func(data, sig []byte) error {
-		verify, keyErr := releasesig.Verifier([]byte(releasePublicKey))
-		if keyErr != nil {
-			return keyErr
-		}
-		return verify(data, sig)
-	}
-
 	return service, nil
 }

@@ -13,20 +13,20 @@ kitbag sync [flags]
 ### Options
 
 ```
-      --force     Replace owned materialized drift when one-time backup policy permits
-  -h, --help      help for sync
-      --no-pull   Use the existing working tree without fetching
+      --force[=true|false]     Replace owned materialized drift when one-time backup policy permits
+  -h, --help[=true|false]      help for sync
+      --no-pull[=true|false]   Use the existing working tree without fetching
 ```
 
 ### Options inherited from parent commands
 
 ```
-      --config string        Machine configuration file (default: <config>/config.toml)
-      --git-backend string   Git backend: auto, system or embedded
-      --host string          Host override (before KITBAG_HOST and config host)
-      --mode string          Materialization mode: link or copy (before KITBAG_MODE and config)
-      --quiet                Suppress successful sync change output
-      --verbose              Show backend selection and working copy diagnostics
+      --config string          Machine configuration file (default: <config>/config.toml)
+      --git-backend string     Git backend: auto, system or embedded
+      --host string            Host override (before KITBAG_HOST and config host)
+      --mode string            Materialization mode: link or copy (before KITBAG_MODE and config)
+      --quiet[=true|false]     Suppress successful sync change output
+      --verbose[=true|false]   Show backend selection and working copy diagnostics
 ```
 
 ### SEE ALSO

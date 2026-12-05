@@ -3,6 +3,14 @@
 set -euo pipefail
 
 bash scripts/release-verify.sh dist
+# Refuse a release that the shipped updater cannot authenticate, including
+# its embedded trust snapshot and channel-specific caller/repository policy.
+channel=stable
+if [[ "$NIGHTLY" == true ]]; then
+  channel=nightly
+fi
+version=$(jq -er '.version' dist/kitbag-update.json)
+go run ./cmd/kitbag-release-verify "$channel" "$version"
 cd dist
 identity="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@${GITHUB_WORKFLOW_REF##*@}"
 cosign verify-blob --bundle checksums.txt.sigstore.json \
@@ -32,7 +40,7 @@ if [[ "$NIGHTLY" == true ]]; then
   else
     gh release create nightly --target "$SOURCE_SHA" --prerelease --latest=false \
       --title "Nightly $(jq -r .version kitbag-update.json)" \
-      --notes 'Manual nightly channel. Verify checksums, keyless identity and SLSA provenance before installation. Self-update keyless support is pending; see docs/release.md.'
+      --notes 'Manual nightly channel. Verify checksums, keyless identity and SLSA provenance before installation. See docs/release.md for verification instructions.'
   fi
   # Only the mutable nightly alias moves. Stable version tags are never edited.
   gh api --method PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$SOURCE_SHA" -F force=true >/dev/null
