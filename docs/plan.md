@@ -148,8 +148,13 @@ A state target absent from desired state is stale:
 | --- | --- | --- |
 | Missing | Update needed | Remove ownership only (`remove` is safe when already absent) |
 | Recorded link still points to its recorded source, including dangling | Update needed | Remove link and ownership, never the source |
-| Regular file/tree C = W | Update needed | Remove unchanged managed output and ownership |
-| Retargeted link, unsupported entry, C != W or unsafe parent | Conflict | Skip with warning; never remove drifted/unmanaged content |
+| Regular file/tree C = W (and recorded kind is not `link`) | Update needed | Remove unchanged managed output and ownership |
+| Retargeted link, kind mismatch, unsupported entry, C != W or unsafe parent | Conflict | Skip with warning; never remove drifted/unmanaged content |
+
+[Apply](apply.md#preconditions-and-backups) discards unchanged stale links,
+copied files/trees and generated files so no dangling link or loadable skill
+copy remains beside live entries, while retaining a backup for stale merged
+settings because they can hold absorbed local keys.
 
 Moving a skill yields remove-old and create-new in one plan. There is no second
 sync to discover the old target. A source move retaining the destination needs

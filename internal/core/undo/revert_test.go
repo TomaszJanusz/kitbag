@@ -202,3 +202,38 @@ func TestRevertInterruptionConverges(t *testing.T) {
 	}
 	t.Fatal("did not reach the clean completion boundary")
 }
+
+func TestRevertAfterStaleSkillAndSettingsRemoval(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	copySkill := linkDecl("copy-skill")
+	copySkill.Mode = "copy"
+	write(t, w.h, "/repo/copy-skill/SKILL.md", "copy skill")
+	w.decls = []target.Target{linkDecl("skill"), copySkill, merged("repo-key\n")}
+	w.sync(t)
+
+	// Remove all three targets; link and copy are discarded, merged keeps a backup.
+	w.decls = nil
+	w.sync(t)
+	absent(t, w.h, "/home/a/skill")
+	absent(t, w.h, "/home/a/copy-skill")
+	absent(t, w.h, "/home/a/settings")
+	for _, name := range names(t, w.h, "/home/a") {
+		if strings.HasPrefix(name, "skill.") || strings.HasPrefix(name, "copy-skill.") {
+			t.Fatalf("leftover beside removed skill: %s", name)
+		}
+	}
+
+	outcome, err := w.revert(w.h, 1, run(undo.Options{}))
+	must(t, err)
+	if outcome.Result.Code() != apply.Warnings {
+		t.Fatalf("revert = %+v; want Warnings for discarded copy skill", outcome.Result)
+	}
+	got := kinds(outcome.Plan)
+	if got["skill"] != plan.Restore || got["copy-skill"] != plan.Skip || got["settings"] != plan.Restore {
+		t.Fatalf("revert plan = %v", got)
+	}
+	linked(t, w.h, "/home/a/skill", "/repo/skill")
+	absent(t, w.h, "/home/a/copy-skill")
+	content(t, w.h, "/home/a/settings", "local-key\nrepo-key"+managed+"\n")
+}

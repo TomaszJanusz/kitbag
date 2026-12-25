@@ -166,7 +166,8 @@ destination they changed to its entry before the oldest of them:
   otherwise it is a conflict, unless `--force` moves it aside to a backup;
 - an entry already holding the target needs only its ownership;
 - unchanged current output is discarded; a target whose previous output was
-  discarded (by unmanage or an earlier revert) is skipped with a hint to sync.
+  discarded (by a stale removal, unmanage, an earlier revert, or a replaced
+  legacy rendering) is skipped with a hint to sync.
 
 Revert is journaled too, so reverting again undoes it (links and backups come
 back; discarded output does not). The next sync reapplies the manifest unless
