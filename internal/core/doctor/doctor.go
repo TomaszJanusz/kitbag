@@ -71,7 +71,7 @@ func (s Service) Run(ctx context.Context) Report {
 		r.Checks = []Check{tooOld(r.ToolTooOld, s.Version, err)}
 		return r
 	}
-	for _, check := range []func(context.Context) []Check{s.manifestChecks, s.gitChecks, s.sshChecks, s.agentChecks, s.stateChecks, s.serviceChecks, s.legacyChecks} {
+	for _, check := range []func(context.Context) []Check{s.manifestChecks, s.gitChecks, s.sshChecks, s.agentChecks, s.stateChecks, s.backupChecks, s.serviceChecks, s.legacyChecks} {
 		r.Checks = append(r.Checks, check(ctx)...)
 	}
 	for i := range r.Checks {
