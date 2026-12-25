@@ -124,8 +124,13 @@ func (h *Host) serviceCommand(ctx context.Context, name string, args ...string) 
 	return h.serviceRun(bounded, name, args, env)
 }
 
-func (h *Host) serviceChecked(ctx context.Context, args ...string) error {
+func (h *Host) serviceStatus(ctx context.Context, args ...string) (int, error) {
 	_, code, err := h.serviceCommand(ctx, serviceProgram, args...)
+	return code, err
+}
+
+func (h *Host) serviceChecked(ctx context.Context, args ...string) error {
+	code, err := h.serviceStatus(ctx, args...)
 	if err != nil {
 		return err
 	}

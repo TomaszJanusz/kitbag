@@ -68,6 +68,9 @@ func TestLaunchdCommands(t *testing.T) {
 		if args[0] == "bootstrap" {
 			loaded = true
 		}
+		if args[0] == "bootout" {
+			loaded = false
+		}
 		return "state = running", 0, nil
 	}))
 	for _, operation := range []string{"reload", "enable", "start", "start", "stop", "disable"} {

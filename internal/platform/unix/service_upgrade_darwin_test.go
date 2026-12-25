@@ -34,15 +34,14 @@ func checkLibexecUpgrade(t *testing.T, entry string, legacy bool) {
 	t.Helper()
 	root := homebrewLayout(t, "libexec", "opt", "bin")
 	home := t.TempDir()
+	loaded := false
 	h := New(WithEnv(func(key string) (string, bool) {
 		value, ok := map[string]string{"HOME": home, "USER": "testing"}[key]
 		return value, ok
 	}), WithExecutable(func() (string, error) {
 		// Discovery resolves both the prefix bin chain and opt, as Executable does.
 		return filepath.EvalSymlinks(filepath.Join(root, entry))
-	}), WithServiceRunner(func(context.Context, string, []string, []string) (string, int, error) {
-		return "state = running\nlast exit code = (never exited)", 0, nil
-	}))
+	}), WithServiceRunner(upgradeLaunchctlRunner(&loaded)))
 	s := service.Service{Host: h}
 	options, err := s.Current("daemon", service.DefaultInterval)
 	requireUpgrade(t, err)
@@ -57,6 +56,7 @@ func checkLibexecUpgrade(t *testing.T, entry string, legacy bool) {
 	}
 	_, err = s.Install(t.Context(), options, true)
 	requireUpgrade(t, err)
+	loaded = true
 	layout, err := h.ServiceLayout()
 	requireUpgrade(t, err)
 	plist := filepath.Join(layout.Directory, platform.ServiceLabel+".plist")
@@ -155,5 +155,21 @@ func requireUpgrade(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func upgradeLaunchctlRunner(loaded *bool) ServiceRunner {
+	return func(_ context.Context, _ string, args, _ []string) (string, int, error) {
+		switch args[0] {
+		case "bootout":
+			*loaded = false
+		case "bootstrap":
+			*loaded = true
+		case "print":
+			if !*loaded {
+				return "", missingService, nil
+			}
+		}
+		return "state = running\nlast exit code = (never exited)", 0, nil
 	}
 }

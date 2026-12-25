@@ -371,3 +371,45 @@ func TestLaunchdDaemonWithoutExitIsIdempotent(t *testing.T) {
 	checkIdempotent(t, s, host, options)
 	checkIdempotent(t, s, host, options)
 }
+
+func TestInstallClearsPendingAfterFailedRefreshWhenUnchanged(t *testing.T) {
+	t.Parallel()
+	_, host, _ := subject(t)
+	s := Service{Host: launchHost{host}}
+	options, err := s.Current("daemon", DefaultInterval)
+	must(t, err)
+	_, err = s.Install(t.Context(), options, false)
+	must(t, err)
+
+	broken := Service{Host: silentDropStart{s.Host}}
+	if _, err = broken.Refresh(t.Context(), RefreshRequest{DaemonVersion: "0.1.3", BinaryVersion: "0.1.5", Running: true}); err == nil {
+		t.Fatal("expected refresh failure")
+	}
+
+	// --no-start does not start the job, so it must retain the pending marker.
+	_, err = s.Install(t.Context(), options, true)
+	must(t, err)
+	report, err := s.Status(t.Context())
+	must(t, err)
+	if report.Active || !report.Stale {
+		t.Fatalf("install --no-start unexpectedly cleared pending: %+v", report)
+	}
+
+	// Regular install loads the job and clears service-refresh-pending.json even when unchanged.
+	changed, err := s.Install(t.Context(), options, false)
+	must(t, err)
+	if changed {
+		t.Fatal("definition unexpectedly changed")
+	}
+	report, err = s.Status(t.Context())
+	must(t, err)
+	if !report.Loaded || !report.Active || report.Stale {
+		t.Fatalf("install did not clear pending marker: %+v", report)
+	}
+	before := len(host.ServiceCalls())
+	r, err := s.Refresh(t.Context(), RefreshRequest{DaemonVersion: "0.1.5", BinaryVersion: "0.1.5", Running: true})
+	must(t, err)
+	if r.Changed || len(host.ServiceCalls()) != before {
+		t.Fatalf("follow-up refresh needlessly restarted after install: %+v %v", r, host.ServiceCalls()[before:])
+	}
+}

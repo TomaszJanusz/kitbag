@@ -149,10 +149,25 @@ func (s Service) Install(ctx context.Context, options Options, noStart bool) (ch
 	if err = s.activate(ctx, options.Mode == "timer", noStart); err != nil {
 		return changed, err
 	}
+	return changed, s.clearPendingAfterInstall(ctx, options.Mode == "timer", changed, noStart)
+}
+
+func (s Service) clearPendingAfterInstall(ctx context.Context, timer, changed, noStart bool) error {
 	if changed {
-		return changed, s.clearPending()
+		return s.clearPending()
 	}
-	return changed, nil
+	if noStart {
+		return nil
+	}
+	_, exists, err := s.pending()
+	if err != nil || !exists {
+		return err
+	}
+	status, err := s.Host.ServiceInspect(ctx, timer)
+	if err != nil || !status.Loaded {
+		return err
+	}
+	return s.clearPending()
 }
 
 func (s Service) activate(ctx context.Context, timer, noStart bool) error {

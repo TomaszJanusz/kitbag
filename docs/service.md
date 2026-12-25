@@ -106,9 +106,23 @@ Refresh writes each definition atomically before changing the supervisor. It
 reloads systemd and restarts an active unit when the definition changed or the
 running daemon version differs. On launchd, a loaded definition is removed with
 bootout and loaded from the new plist with bootstrap; kickstart alone cannot
-replace it. Refresh preserves enablement. An unloaded launchd job or inactive systemd
-unit stays unstarted (including installations using `--no-start`). A pending record retains incomplete reload/restart work, so retrying
-a failed refresh can finish even when the files already match. Missing/corrupt
+replace it. Because `launchctl bootout` can return while launchd is still
+tearing down the old process, stop waits (bounded) until `launchctl print`
+reports the job unloaded (exit 113) before `start` chooses bootstrap versus
+kickstart. Start also verifies the job is loaded after kickstart or bootstrap
+(falling back to bootstrap if kickstart raced an unload, and returning an error
+if the job is still missing) so refresh never reports success with the job gone.
+Refresh preserves enablement. An unloaded launchd job or inactive systemd
+unit that was deliberately stopped (including installations using `--no-start`
+or a manual `launchctl bootout`) stays unstarted; run `kitbag service install`
+to start it again. By contrast, a pending record
+(`<state>/service-refresh-pending.json`) is written before stop and cleared
+only once reload/restart succeeds with the job loaded. If a kitbag-initiated
+refresh, startup repair or automatic version recovery fails mid-restart and
+leaves the service unloaded, `kitbag service status` reports `stale=true`,
+`kitbag doctor` recommends `kitbag service refresh`, and retrying
+`kitbag service refresh` resumes and bootstraps it even when the files already
+match. Missing/corrupt
 saved inputs cannot safely reconstruct a custom installation: the command fails
 and explains that `service install` is needed to select its inputs again.
 

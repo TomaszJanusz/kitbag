@@ -74,11 +74,11 @@ func (s Service) refresh(ctx context.Context, request RefreshRequest, layout pla
 	if err != nil || !r.Installed {
 		return r, err
 	}
+	request = runningVersion(report, request)
 	report, err = s.resumeRefresh(report)
 	if err != nil {
 		return r, err
 	}
-	request = runningVersion(report, request)
 	r.DaemonVersion = request.DaemonVersion
 	r.DefinitionChanged = report.Stale
 	r.RestartNeeded = needsRestart(report, request)
@@ -119,17 +119,36 @@ func (s Service) refreshInstalled(ctx context.Context, report Report, r RefreshR
 }
 
 func (s Service) refreshLaunchd(ctx context.Context, report Report) error {
-	current, err := s.Host.ServiceInspect(ctx, report.Mode == "timer")
+	timer := report.Mode == "timer"
+	current, err := s.Host.ServiceInspect(ctx, timer)
 	if err != nil {
 		return err
 	}
+	restartCtx := ctx
 	if current.Loaded {
-		if err = s.Host.ServiceControl(ctx, "stop", report.Mode == "timer"); err != nil {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		// Once bootout starts, finish unloading and re-bootstrapping even if a
+		// caller's short deadline (such as doctor's probe timeout) expires; the
+		// platform layer keeps its own per-operation bounds.
+		restartCtx = context.WithoutCancel(ctx)
+		if err = s.Host.ServiceControl(restartCtx, "stop", timer); err != nil {
 			return err
 		}
 	}
-	if report.Loaded || report.Active {
-		return s.Host.ServiceControl(ctx, "start", report.Mode == "timer")
+	if !report.Loaded && !report.Active {
+		return nil
+	}
+	if err = s.Host.ServiceControl(restartCtx, "start", timer); err != nil {
+		return err
+	}
+	after, err := s.Host.ServiceInspect(restartCtx, timer)
+	if err != nil {
+		return err
+	}
+	if !after.Loaded {
+		return errors.New("launchd service is not loaded after restart")
 	}
 	return nil
 }

@@ -414,3 +414,63 @@ func TestAutoRefreshFailedReloadStaysUsableAndExplicitBypassesGuard(t *testing.T
 		t.Fatal("explicit refresh failed to finish pending restart", r)
 	}
 }
+
+type silentDropStart struct{ platform.Host }
+
+func (h silentDropStart) ServiceControl(ctx context.Context, op string, timer bool) error {
+	if op == "start" {
+		return nil
+	}
+	return h.Host.ServiceControl(ctx, op, timer)
+}
+
+func TestRefreshLaunchdFailsWhenStartLeavesJobUnloaded(t *testing.T) {
+	t.Parallel()
+	_, host, _ := subject(t)
+	s := Service{Host: launchHost{host}}
+	options, err := s.Current("daemon", DefaultInterval)
+	must(t, err)
+	_, err = s.Install(t.Context(), options, false)
+	must(t, err)
+
+	broken := Service{Host: silentDropStart{s.Host}}
+	_, err = broken.Refresh(t.Context(), RefreshRequest{DaemonVersion: "0.1.3", BinaryVersion: "0.1.5", Running: true})
+	if err == nil {
+		t.Fatal("refresh succeeded even though launchd start left the job unloaded")
+	}
+	assertLaunchdStatus(t, s, false, false, true)
+
+	r, err := s.Refresh(t.Context(), RefreshRequest{BinaryVersion: "0.1.5"})
+	must(t, err)
+	if !r.Changed || !r.RestartNeeded || r.DaemonVersion != "" {
+		t.Fatalf("refresh did not repair pending restart cleanly: %+v", r)
+	}
+	assertLaunchdStatus(t, s, true, true, false)
+}
+
+func assertLaunchdStatus(t *testing.T, s Service, loaded, active, stale bool) {
+	t.Helper()
+	actual, err := s.Status(t.Context())
+	must(t, err)
+	if actual.Loaded != loaded || actual.Active != active || actual.Stale != stale {
+		t.Fatalf("status=%+v want loaded=%t active=%t stale=%t", actual, loaded, active, stale)
+	}
+}
+
+func TestRefreshLeavesDeliberatelyBootedOutLaunchdUnstarted(t *testing.T) {
+	t.Parallel()
+	_, host, _ := subject(t)
+	s := Service{Host: launchHost{host}}
+	options, err := s.Current("daemon", DefaultInterval)
+	must(t, err)
+	_, err = s.Install(t.Context(), options, false)
+	must(t, err)
+	must(t, host.ServiceControl(t.Context(), "stop", false))
+
+	before := len(host.ServiceCalls())
+	r, err := s.Refresh(t.Context(), RefreshRequest{BinaryVersion: "0.1.5"})
+	must(t, err)
+	if r.Changed || len(host.ServiceCalls()) != before {
+		t.Fatalf("refresh started a deliberately booted-out launchd job: %+v %v", r, host.ServiceCalls()[before:])
+	}
+}

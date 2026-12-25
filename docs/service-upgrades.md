@@ -88,3 +88,40 @@ Windows runtime. Existing Darwin source/stub tests and Linux tests do not prove
 launchd runtime. A stale legacy job with no running new client cannot acquire
 new repair code by itself; that migration case still needs a live Mac rehearsal
 before claiming unattended recovery of every prior installation.
+
+## macOS asynchronous bootout teardown (0.1.3 -> 0.1.5)
+
+On a real Mac upgrading from 0.1.3 to 0.1.5 via Homebrew, `RecoverVersion`
+triggered `refreshLaunchd`, which ran `launchctl bootout` and immediately called
+`ServiceControl("start")`. Unified logs showed `launchctl bootout` returning
+while launchd was still tearing down the old process (~24 ms later launchd
+removed `dev.kitbag.agent`). During that window `ServiceInspect` still saw the
+job as loaded, so `start` ran `launchctl kickstart` on the dying job instead of
+`bootstrap`. `kickstart` exited 0, `refreshInstalled` cleared
+`service-refresh-pending.json`, and `RecoverVersion` recorded no error, leaving
+the LaunchAgent unloaded (`installed=true loaded=false active=false enabled=true
+stale=false`) where follow-up `kitbag service refresh` treated it as up to date.
+
+The fix addresses this in three places:
+
+1. `unix.Host.ServiceControl("stop")` on macOS waits (bounded, polling
+   `launchctl print`) until launchd reports exit 113 (unloaded) before
+   returning, and fails if the job remains loaded past the bound.
+2. `unix.Host.ServiceControl("start")` verifies the job is loaded after
+   `kickstart` (falling back to `bootstrap` if an unload raced it) and after
+   `bootstrap` (failing if still unloaded); `service.Service.refreshLaunchd`
+   also verifies `ServiceInspect` reports `Loaded` before clearing
+   `service-refresh-pending.json`.
+3. When a kitbag-initiated restart fails, `service-refresh-pending.json` stays
+   on disk (`stale=true`), `RecoverVersion` records and keeps surfacing the
+   failure to `status`/`doctor` while pending, `doctor` points to
+   `kitbag service refresh`, and `kitbag service refresh` bootstraps the job back.
+   A service deliberately stopped or booted out by the user has no pending
+   marker (`stale=false`): `kitbag service refresh` leaves it stopped and
+   `doctor` points to `kitbag service install`.
+
+The automated [upgrade rehearsal](release.md#upgrade-rehearsal) runs only on
+Linux/systemd, so this macOS launchd path was not exercised by it. Fake
+`launchctl` tests (unit, core, client `RecoverVersion` and detached refresh
+helper subprocess) cover the delayed-unload race; a live Mac Homebrew upgrade
+still requires maintainer QA.
