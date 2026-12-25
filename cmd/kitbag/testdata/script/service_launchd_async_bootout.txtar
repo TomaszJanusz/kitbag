@@ -1,0 +1,101 @@
+[!darwin] skip 'launchd async bootout; systemd is covered by service.txtar'
+env KITBAG_CONFIG=
+env KITBAG_MODE=
+env KITBAG_GIT_BACKEND=
+env XDG_CONFIG_HOME=$HOME/.config
+env XDG_STATE_HOME=$HOME/.local/state
+env XDG_DATA_HOME=$HOME/.local/share
+env USER=testing
+env PATH=$WORK/bin:$PATH
+exec chmod +x bin/launchctl
+gitremote $WORK/config.git seed
+exec kitbag init $WORK/config.git --yes
+
+# Install running daemon on an older version.
+localapi start-old
+exec kitbag service install --mode=daemon
+exists $HOME/.loaded
+
+# Async bootout: print still reports loaded twice after bootout, then exit 113.
+# Refresh must wait for unload and bootstrap rather than kickstarting the dying job.
+cp one $HOME/.async-bootout
+rm $HOME/commands
+exec kitbag service refresh
+stdout 'Restarted the running daemon \(0.1.1 -> 0.0.0-dev\)'
+grep 'launchctl bootout' $HOME/commands
+grep 'launchctl bootstrap' $HOME/commands
+! grep 'launchctl kickstart' $HOME/commands
+exists $HOME/.loaded
+! exists $HOME/.local/state/kitbag/service-refresh-pending.json
+
+# Failed bootstrap after bootout must fail, retain the pending marker, report stale,
+# recommend kitbag service refresh in doctor, and let refresh repair it.
+cp one $HOME/.fail-bootstrap
+! exec kitbag service refresh
+! exists $HOME/.loaded
+exists $HOME/.local/state/kitbag/service-refresh-pending.json
+localapi stop
+exec kitbag service status
+stdout 'Service: installed=true loaded=false active=false enabled=true stale=true mode=daemon'
+exec kitbag doctor --json
+stdout '"id": "service",\n\s*"status": "WARN",\n\s*"message": "loaded=false active=false enabled=true stale=true[^"]*",\n\s*"fix": "run kitbag service refresh; inspect kitbag service status"'
+rm $HOME/.fail-bootstrap
+rm $HOME/commands
+exec kitbag service refresh
+stdout 'Service refreshed.'
+grep 'launchctl bootstrap' $HOME/commands
+exists $HOME/.loaded
+! exists $HOME/.local/state/kitbag/service-refresh-pending.json
+
+# Deliberately booted-out service (no pending marker): doctor recommends install
+# and refresh leaves it unstarted.
+rm $HOME/.loaded
+rm $HOME/commands
+exec kitbag service status
+stdout 'Service: installed=true loaded=false active=false enabled=true stale=false mode=daemon'
+exec kitbag doctor --json
+stdout '"id": "service",\n\s*"status": "WARN",\n\s*"message": "loaded=false active=false enabled=true stale=false[^"]*",\n\s*"fix": "run kitbag service install; inspect kitbag service status"'
+exec kitbag service refresh
+stdout 'Service is up to date.'
+! exists $HOME/.loaded
+! grep 'launchctl (bootstrap|kickstart)' $HOME/commands
+
+-- seed/kitbag.toml --
+schema=1
+-- one --
+1
+-- bin/launchctl --
+#!/bin/sh
+printf 'launchctl %s\n' "$*" >> "$HOME/commands"
+case "$1" in
+print)
+  if [ -f "$HOME/.dying" ]; then
+    count=$(cat "$HOME/.dying")
+    if [ "$count" -gt 1 ]; then
+      printf '%d\n' $((count - 1)) > "$HOME/.dying"
+    else
+      rm -f "$HOME/.dying" "$HOME/.loaded"
+    fi
+    printf 'state = running\n\tlast exit code = (never exited)\n'
+    exit 0
+  fi
+  if [ ! -f "$HOME/.loaded" ]; then exit 113; fi
+  printf 'state = running\n\tlast exit code = (never exited)\n';;
+print-disabled)
+  if [ -f "$HOME/.disabled" ]; then printf '\t"dev.kitbag.agent" => true\n'; fi;;
+enable) rm -f "$HOME/.disabled";;
+disable) touch "$HOME/.disabled";;
+bootstrap)
+  if [ -f "$HOME/.fail-bootstrap" ]; then exit 5; fi
+  rm -f "$HOME/.dying"
+  touch "$HOME/.loaded";;
+kickstart) ;;
+bootout)
+  if [ ! -f "$HOME/.loaded" ]; then exit 113; fi
+  if [ -f "$HOME/.async-bootout" ]; then
+    printf '2\n' > "$HOME/.dying"
+  else
+    rm -f "$HOME/.loaded"
+  fi;;
+*) exit 64;;
+esac

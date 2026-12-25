@@ -13,6 +13,7 @@ import (
 
 // Host is the macOS and Linux platform. Create it with [New].
 type Host struct {
+	servicePlatform
 	lookup     xdg.Lookup
 	serviceRun ServiceRunner
 	executable func() (string, error)

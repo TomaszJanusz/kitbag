@@ -100,3 +100,51 @@ func TestDaemonRestartStatusIsHealthy(t *testing.T) {
 		t.Fatal(check)
 	}
 }
+
+type silentDropStartHost struct{ platform.Host }
+
+func (h silentDropStartHost) ServiceControl(ctx context.Context, op string, timer bool) error {
+	if op == "start" {
+		return nil
+	}
+	return h.Host.ServiceControl(ctx, op, timer)
+}
+
+type launchdFakeHost struct{ platform.Host }
+
+func (h launchdFakeHost) ServiceLayout() (platform.ServiceLayout, error) {
+	layout, err := h.Host.ServiceLayout()
+	layout.Manager = "launchd"
+	return layout, err
+}
+
+func TestDoctorServiceFixDistinguishesFailedRefreshFromStopped(t *testing.T) {
+	t.Parallel()
+	s, host := subject(t)
+	s.Host = launchdFakeHost{host}
+	supervisor := service.Service{Host: s.Host}
+	options, err := supervisor.Current("daemon", service.DefaultInterval)
+	must(t, err)
+	must(t, host.MkdirAll(filepath.Dir(options.Binary), 0o755))
+	must(t, host.WriteAtomic(options.Binary, []byte("binary"), 0o755))
+
+	// Deliberately stopped (--no-start): refresh is a no-op, so fix must suggest install.
+	_, err = supervisor.Install(t.Context(), options, true)
+	must(t, err)
+	check := find(t, s.Run(t.Context()), "service")
+	if check.Status != Warn || !strings.Contains(check.Fix, "kitbag service install") {
+		t.Fatalf("expected install fix for deliberately stopped service, got %+v", check)
+	}
+
+	// Start, then fail a kitbag-initiated restart: pending marker stays -> fix suggests refresh.
+	_, err = supervisor.Install(t.Context(), options, false)
+	must(t, err)
+	broken := service.Service{Host: silentDropStartHost{s.Host}}
+	if _, err = broken.Refresh(t.Context(), service.RefreshRequest{DaemonVersion: "0.1.3", BinaryVersion: "0.1.5", Running: true}); err == nil {
+		t.Fatal("expected refresh failure")
+	}
+	check = find(t, s.Run(t.Context()), "service")
+	if check.Status != Warn || !strings.Contains(check.Message, "loaded=false") || !strings.Contains(check.Message, "stale=true") || !strings.Contains(check.Fix, "kitbag service refresh") {
+		t.Fatalf("expected refresh fix for failed restart, got %+v", check)
+	}
+}

@@ -74,11 +74,11 @@ func (s Service) refresh(ctx context.Context, request RefreshRequest, layout pla
 	if err != nil || !r.Installed {
 		return r, err
 	}
+	request = runningVersion(report, request)
 	report, err = s.resumeRefresh(report)
 	if err != nil {
 		return r, err
 	}
-	request = runningVersion(report, request)
 	r.DaemonVersion = request.DaemonVersion
 	r.DefinitionChanged = report.Stale
 	r.RestartNeeded = needsRestart(report, request)
@@ -119,17 +119,28 @@ func (s Service) refreshInstalled(ctx context.Context, report Report, r RefreshR
 }
 
 func (s Service) refreshLaunchd(ctx context.Context, report Report) error {
-	current, err := s.Host.ServiceInspect(ctx, report.Mode == "timer")
+	timer := report.Mode == "timer"
+	current, err := s.Host.ServiceInspect(ctx, timer)
 	if err != nil {
 		return err
 	}
 	if current.Loaded {
-		if err = s.Host.ServiceControl(ctx, "stop", report.Mode == "timer"); err != nil {
+		if err = s.Host.ServiceControl(ctx, "stop", timer); err != nil {
 			return err
 		}
 	}
-	if report.Loaded || report.Active {
-		return s.Host.ServiceControl(ctx, "start", report.Mode == "timer")
+	if !report.Loaded && !report.Active {
+		return nil
+	}
+	if err = s.Host.ServiceControl(ctx, "start", timer); err != nil {
+		return err
+	}
+	after, err := s.Host.ServiceInspect(ctx, timer)
+	if err != nil {
+		return err
+	}
+	if !after.Loaded {
+		return errors.New("launchd service is not loaded after restart")
 	}
 	return nil
 }

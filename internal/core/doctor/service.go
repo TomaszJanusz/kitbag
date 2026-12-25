@@ -32,7 +32,6 @@ func (s Service) supervisorChecks(ctx context.Context) []Check {
 	message := ""
 	if report.BinaryMissing {
 		message = fmt.Sprintf("service executable %s no longer exists (removed by a package upgrade or uninstall?); ", report.Binary)
-		fix = "run kitbag service refresh with the installed kitbag to point the service at it"
 	}
 	message += fmt.Sprintf("loaded=%t active=%t enabled=%t stale=%t last_run=%s", report.Loaded, report.Active, report.Enabled, report.Stale, report.LastRun)
 	if report.ExitCode != nil {
@@ -44,6 +43,7 @@ func (s Service) supervisorChecks(ctx context.Context) []Check {
 	status := OK
 	if unhealthyService(report) {
 		status = Warn
+		fix = serviceFix(report)
 	} else {
 		fix = ""
 	}
@@ -51,6 +51,17 @@ func (s Service) supervisorChecks(ctx context.Context) []Check {
 	checks := make([]Check, 1, serviceChecks)
 	checks[0] = Check{ID: "service", Status: status, Message: message, Fix: fix}
 	return append(checks, s.pollChecks(report)...)
+}
+
+func serviceFix(report service.Report) string {
+	switch {
+	case report.BinaryMissing:
+		return "run kitbag service refresh with the installed kitbag to point the service at it"
+	case report.Stale && report.Mode != "":
+		return "run kitbag service refresh; inspect kitbag service status"
+	default:
+		return "run kitbag service install; inspect kitbag service status"
+	}
 }
 
 // unhealthyService accepts the daemon's restart status: launchd keeps
@@ -98,7 +109,7 @@ func (s Service) daemonVersionCheck(ctx context.Context) []Check {
 	}
 	pending, recoveryErr := (service.Service{Host: s.Host, Config: s.ServiceConfig}).RecoverVersion(ctx, service.RefreshRequest{BinaryVersion: s.Version, DaemonVersion: version, Running: running}, now)
 	if recoveryErr != nil {
-		return []Check{{ID: "daemon-version", Status: Warn, Message: fmt.Sprintf("automatic service recovery failed: %v", recoveryErr), Fix: "inspect daemon logs and kitbag service status"}}
+		return []Check{{ID: "daemon-version", Status: Warn, Message: fmt.Sprintf("automatic service recovery failed: %v", recoveryErr), Fix: "run kitbag service refresh; inspect daemon logs and kitbag service status"}}
 	}
 	if pending {
 		return []Check{{ID: "daemon-version", Status: OK, Message: fmt.Sprintf("daemon %s, binary %s; restarting on the new version, usually within a few minutes", version, s.Version)}}

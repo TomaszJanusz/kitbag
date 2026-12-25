@@ -254,3 +254,46 @@ func TestRecoverVersionRejectsUnusableInstalledExecutable(t *testing.T) {
 		})
 	}
 }
+
+func TestRecoverVersionSilentLaunchdDropRecordsErrorAndKeepsPending(t *testing.T) {
+	t.Parallel()
+	_, host, _ := subject(t)
+	s := Service{Host: launchHost{host}}
+	options, err := s.Current("daemon", DefaultInterval)
+	must(t, err)
+	recoveryExecutable(t, s, options)
+	_, err = s.Install(t.Context(), options, false)
+	must(t, err)
+
+	now := time.Date(2026, 12, 25, 14, 43, 57, 0, time.UTC)
+	broken := Service{Host: silentDropStart{s.Host}}
+	pending, err := broken.RecoverVersion(t.Context(), RefreshRequest{DaemonVersion: "0.1.3", BinaryVersion: "0.1.5", Running: true}, now)
+	if pending || err == nil {
+		t.Fatalf("expected error when launchd job stayed unloaded, got pending=%t err=%v", pending, err)
+	}
+	assertFailedRecoverySurfaced(t, s, host, now.Add(time.Second))
+	assertRefreshRestoresHealthy(t, s)
+}
+
+func assertFailedRecoverySurfaced(t *testing.T, s Service, host interface{ ServiceCalls() []string }, at time.Time) {
+	t.Helper()
+	before := len(host.ServiceCalls())
+	pending, err := s.RecoverVersion(t.Context(), RefreshRequest{BinaryVersion: "0.1.5"}, at)
+	if pending || err == nil || !strings.Contains(err.Error(), "previous automatic service recovery failed") || len(host.ServiceCalls()) != before {
+		t.Fatalf("failed recovery hidden or repeated: pending=%t err=%v calls=%v", pending, err, host.ServiceCalls()[before:])
+	}
+}
+
+func assertRefreshRestoresHealthy(t *testing.T, s Service) {
+	t.Helper()
+	r, err := s.Refresh(t.Context(), RefreshRequest{BinaryVersion: "0.1.5"})
+	must(t, err)
+	if !r.Changed || !r.RestartNeeded {
+		t.Fatal(r)
+	}
+	report, err := s.Status(t.Context())
+	must(t, err)
+	if !report.Loaded || !report.Active || report.Stale {
+		t.Fatal(report)
+	}
+}

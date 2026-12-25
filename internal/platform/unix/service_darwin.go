@@ -2,15 +2,30 @@ package unix
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/TomaszJanusz/kitbag/internal/platform"
 	"github.com/TomaszJanusz/kitbag/internal/platform/internal/check"
+)
+
+type servicePlatform struct {
+	sleep func(context.Context, time.Duration) error
+}
+
+const (
+	missingService     = 113
+	noSuchProcess      = 3
+	launchdStopTimeout = 5 * time.Second
+	launchdPollInitial = 25 * time.Millisecond
+	launchdPollMax     = 200 * time.Millisecond
+	launchdPollFactor  = 2
 )
 
 // ServiceLayout resolves the per-user LaunchAgents directory and executable.
@@ -37,22 +52,104 @@ func (h *Host) ServiceControl(ctx context.Context, operation string, _ bool) err
 	case "enable", "disable":
 		return h.serviceChecked(ctx, operation, target)
 	case "stop":
-		return h.serviceChecked(ctx, "bootout", target)
+		return h.launchdStop(ctx, target)
 	case "start":
-		status, err := h.ServiceInspect(ctx, false)
-		if err != nil {
-			return err
-		}
-		if status.Loaded {
-			return h.serviceChecked(ctx, "kickstart", target)
-		}
-		layout, err := h.ServiceLayout()
-		if err != nil {
-			return err
-		}
-		return h.serviceChecked(ctx, "bootstrap", serviceDomain(), filepath.Join(layout.Directory, platform.ServiceLabel+".plist"))
+		return h.launchdStart(ctx, target)
 	default:
 		return fmt.Errorf("service operation: %w", fs.ErrInvalid)
+	}
+}
+
+// launchdStop boots out the job and waits (bounded) until launchd finishes
+// unloading it. launchctl bootout can return exit 0 while teardown is still in
+// flight; calling start before unload completes would kickstart a dying job.
+func (h *Host) launchdStop(ctx context.Context, target string) error {
+	code, err := h.serviceStatus(ctx, "bootout", target)
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		if code == noSuchProcess || code == missingService {
+			if _, loaded, printErr := h.launchdPrint(ctx, platform.ServiceLabel); printErr == nil && !loaded {
+				return nil
+			}
+		}
+		return fmt.Errorf("%s bootout %s failed (exit %d)", serviceProgram, target, code)
+	}
+	return h.waitLaunchdUnloaded(ctx, target)
+}
+
+func (h *Host) waitLaunchdUnloaded(ctx context.Context, target string) error {
+	bounded, cancel := context.WithTimeout(ctx, launchdStopTimeout)
+	defer cancel()
+	delay := launchdPollInitial
+	for {
+		_, loaded, err := h.launchdPrint(bounded, platform.ServiceLabel)
+		if err != nil {
+			return err
+		}
+		if !loaded {
+			return nil
+		}
+		if err := h.waitSleep(bounded, delay); err != nil {
+			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+				return fmt.Errorf("launchctl bootout %s: service still loaded after %s", target, launchdStopTimeout)
+			}
+			return err
+		}
+		delay = min(delay*launchdPollFactor, launchdPollMax)
+	}
+}
+
+// launchdStart kickstarts an already-loaded job or bootstraps the plist, then
+// confirms the job is loaded. If a kickstart races an unload, it falls back to
+// bootstrap rather than reporting success with the job gone.
+func (h *Host) launchdStart(ctx context.Context, target string) error {
+	_, loaded, err := h.launchdPrint(ctx, platform.ServiceLabel)
+	if err != nil {
+		return err
+	}
+	if loaded {
+		if err = h.serviceChecked(ctx, "kickstart", target); err != nil {
+			return err
+		}
+		_, loaded, err = h.launchdPrint(ctx, platform.ServiceLabel)
+		if err != nil || loaded {
+			return err
+		}
+	}
+	layout, err := h.ServiceLayout()
+	if err != nil {
+		return err
+	}
+	if err = h.serviceChecked(ctx, "bootstrap", serviceDomain(), filepath.Join(layout.Directory, platform.ServiceLabel+".plist")); err != nil {
+		return err
+	}
+	_, loaded, err = h.launchdPrint(ctx, platform.ServiceLabel)
+	if err != nil {
+		return err
+	}
+	if !loaded {
+		return fmt.Errorf("launchd job %s is not loaded after bootstrap", platform.ServiceLabel)
+	}
+	return nil
+}
+
+func (h *Host) waitSleep(ctx context.Context, d time.Duration) error {
+	if h.sleep != nil {
+		return h.sleep(ctx, d)
+	}
+	return sleepContext(ctx, d)
+}
+
+func sleepContext(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
 	}
 }
 
@@ -121,7 +218,6 @@ func (h *Host) launchdPrint(ctx context.Context, label string) (string, bool, er
 	if err != nil {
 		return "", false, err
 	}
-	const missingService = 113
 	if code != 0 && code != missingService {
 		return "", false, fmt.Errorf("launchctl print failed (exit %d)", code)
 	}

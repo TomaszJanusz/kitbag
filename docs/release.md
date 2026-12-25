@@ -131,10 +131,12 @@ The old daemon checks its executable once a minute and needs two matching
 observations, so a hands-off case takes about two minutes; one run of all three
 variants for two versions takes about 16 minutes.
 
-**What it cannot prove.** It covers Linux with systemd only. launchd on macOS
-(`KeepAlive`, bootout/bootstrap during startup repair, the detached refresh
-helper, Homebrew's real `opt` link under `/opt/homebrew`) still needs a manual
-rehearsal on a Mac, and so do real `brew`, dpkg and rpm transactions: the script
+**What it cannot prove.** It covers Linux with systemd only. macOS launchd
+runtime behavior (`KeepAlive`, asynchronous `launchctl bootout` teardown timing
+before `bootstrap`, client `RecoverVersion`, startup repair, the detached
+refresh helper, and Homebrew's real `opt` link under `/opt/homebrew`) is not
+covered by the automated rehearsal and still needs a manual rehearsal on a Mac,
+and so do real `brew`, dpkg and rpm transactions: the script
 reproduces their file operations, not the tools. It does not cover timer mode,
 `--no-start` installations, linger disabled, logout, reboot or SSH remotes. One
 host and one run cannot rule out timing races.

@@ -35,7 +35,7 @@ func (s Service) RecoverVersion(ctx context.Context, request RefreshRequest, now
 	if err != nil {
 		return false, err
 	}
-	allowed, err := s.recoveryInputs(ctx, request, layout)
+	allowed, err := s.recoveryInputs(ctx, request, now, layout)
 	if err != nil || !allowed {
 		return false, err
 	}
@@ -46,24 +46,23 @@ func (s Service) RecoverVersion(ctx context.Context, request RefreshRequest, now
 	defer func() { err = errors.Join(err, lock.Unlock()) }()
 	// Recheck the saved inputs and supervisor under the lock. Use the same
 	// layout for the refresh so a later lookup cannot substitute another path.
-	allowed, err = s.recoveryInputs(ctx, request, layout)
+	allowed, err = s.recoveryInputs(ctx, request, now, layout)
 	if err != nil || !allowed {
 		return false, err
 	}
 	return s.recoverVersion(ctx, request, now, layout)
 }
 
-func (s Service) recoveryInputs(ctx context.Context, request RefreshRequest, layout platform.ServiceLayout) (bool, error) {
+func (s Service) recoveryInputs(ctx context.Context, request RefreshRequest, now time.Time, layout platform.ServiceLayout) (bool, error) {
 	report, err := s.status(ctx, layout)
-	if err != nil || !recoverable(report, request) {
-		return false, err
-	}
-	saved, err := s.saved()
 	if err != nil {
 		return false, err
 	}
-	ownConfig, err := s.ownsConfig(saved.Config)
-	if err != nil || !ownConfig {
+	if !recoverable(report, request) {
+		return false, s.pendingRecoveryError(report, request, now, layout)
+	}
+	matched, err := s.matchingInstallation(layout)
+	if err != nil || !matched {
 		return false, err
 	}
 	info, err := s.Host.Stat(layout.Binary)
@@ -73,7 +72,46 @@ func (s Service) recoveryInputs(ctx context.Context, request RefreshRequest, lay
 	if !info.Mode().IsRegular() || info.Mode().Perm()&executeBits == 0 {
 		return false, fs.ErrInvalid
 	}
+	return true, nil
+}
+
+func (s Service) matchingInstallation(layout platform.ServiceLayout) (bool, error) {
+	saved, err := s.saved()
+	if err != nil {
+		return false, err
+	}
+	ownConfig, err := s.ownsConfig(saved.Config)
+	if err != nil || !ownConfig {
+		return false, err
+	}
 	return s.Host.ServiceBinaryMatches(saved.Binary, layout.Binary)
+}
+
+// pendingRecoveryError surfaces a recorded recovery failure even when the prior
+// attempt already stopped the daemon and left a pending refresh marker behind.
+// Deliberately stopped services have no pending marker and stay quiet.
+func (s Service) pendingRecoveryError(report Report, request RefreshRequest, now time.Time, layout platform.ServiceLayout) error {
+	if !s.hasPendingRecovery(report) {
+		return nil
+	}
+	matched, err := s.matchingInstallation(layout)
+	if err != nil || !matched {
+		return err
+	}
+	dirs, err := s.Host.Dirs()
+	if err != nil {
+		return err
+	}
+	_, _, err = s.recentVersionRecovery(filepath.Join(dirs.State, "service-version-recovery.json"), request.BinaryVersion, now)
+	return err
+}
+
+func (s Service) hasPendingRecovery(report Report) bool {
+	if !report.Installed || !report.Enabled || report.Mode != "daemon" || !recoveryManager(report.Manager) {
+		return false
+	}
+	previous, exists, err := s.pending()
+	return err == nil && exists && (previous.Loaded || previous.Active)
 }
 
 func newerBinary(r RefreshRequest) bool {
