@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.5](https://github.com/TomaszJanusz/kitbag/compare/v0.1.4...v0.1.5) (2026-12-25)
+
+
+### Bug Fixes
+
+* **apply:** discard stale reproducible entries instead of backing them up ([#123](https://github.com/TomaszJanusz/kitbag/issues/123)) ([2715a66](https://github.com/TomaszJanusz/kitbag/commit/2715a667533487976dca4302b7bf062aa8fbf17b))
+* **deps:** update go module patches ([#119](https://github.com/TomaszJanusz/kitbag/issues/119)) ([b26c3fe](https://github.com/TomaszJanusz/kitbag/commit/b26c3fe3f9d35d12678243f94df333eb8217314f))
+* **deps:** update Go to 1.27.5 and Go module patches ([#124](https://github.com/TomaszJanusz/kitbag/issues/124)) ([d52e492](https://github.com/TomaszJanusz/kitbag/commit/d52e492ef3db1d583f54585406cbed36bbf5ba52))
+
 ## [0.1.4](https://github.com/TomaszJanusz/kitbag/compare/v0.1.3...v0.1.4) (2026-12-05)
 
 
