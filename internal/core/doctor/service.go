@@ -9,10 +9,8 @@ import (
 )
 
 func (s Service) serviceChecks(ctx context.Context) []Check {
-	bounded, cancel := context.WithTimeout(ctx, Timeout)
-	defer cancel()
-	versions := s.daemonVersionCheck(bounded)
-	return append(s.supervisorChecks(bounded), versions...)
+	versions := s.daemonVersionCheck(ctx)
+	return append(s.supervisorChecks(ctx), versions...)
 }
 
 func (s Service) supervisorChecks(ctx context.Context) []Check {
@@ -99,7 +97,9 @@ func (s Service) daemonVersionCheck(ctx context.Context) []Check {
 	if s.DaemonVersion == nil {
 		return nil
 	}
-	version, running, err := s.DaemonVersion(ctx)
+	bounded, cancel := context.WithTimeout(ctx, Timeout)
+	defer cancel()
+	version, running, err := s.DaemonVersion(bounded)
 	if err != nil {
 		return []Check{{ID: "daemon-version", Status: Warn, Message: "cannot read daemon version", Fix: "inspect kitbag status and daemon logs"}}
 	}
@@ -107,7 +107,7 @@ func (s Service) daemonVersionCheck(ctx context.Context) []Check {
 	if s.Now != nil {
 		now = s.Now()
 	}
-	pending, recoveryErr := (service.Service{Host: s.Host, Config: s.ServiceConfig}).RecoverVersion(ctx, service.RefreshRequest{BinaryVersion: s.Version, DaemonVersion: version, Running: running}, now)
+	pending, recoveryErr := (service.Service{Host: s.Host, Config: s.ServiceConfig}).RecoverVersion(bounded, service.RefreshRequest{BinaryVersion: s.Version, DaemonVersion: version, Running: running}, now)
 	if recoveryErr != nil {
 		return []Check{{ID: "daemon-version", Status: Warn, Message: fmt.Sprintf("automatic service recovery failed: %v", recoveryErr), Fix: "run kitbag service refresh; inspect daemon logs and kitbag service status"}}
 	}

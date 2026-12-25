@@ -18,7 +18,7 @@ import (
 const (
 	missingService     = 113
 	noSuchProcess      = 3
-	launchdStopTimeout = 5 * time.Second
+	launchdStopTimeout = 25 * time.Second
 	launchdPollInitial = 25 * time.Millisecond
 	launchdPollMax     = 200 * time.Millisecond
 	launchdPollFactor  = 2
@@ -57,63 +57,91 @@ func (h *Host) ServiceControl(ctx context.Context, operation string, _ bool) err
 }
 
 // launchdStop boots out the job and waits (bounded) until launchd finishes
-// unloading it. launchctl bootout can return exit 0 while teardown is still in
-// flight; calling start before unload completes would kickstart a dying job.
+// unloading it. launchctl bootout can return exit 0 or a non-zero status such
+// as 36 (EINPROGRESS) while teardown is in flight; calling start before unload
+// completes would kickstart a dying job.
 func (h *Host) launchdStop(ctx context.Context, target string) error {
 	code, err := h.serviceStatus(ctx, "bootout", target)
 	if err != nil {
 		return err
 	}
-	if code != 0 {
-		if code == noSuchProcess || code == missingService {
-			if _, loaded, printErr := h.launchdPrint(ctx, platform.ServiceLabel); printErr == nil && !loaded {
-				return nil
-			}
+	if err = h.waitLaunchdUnloaded(ctx, target); err != nil {
+		if code != 0 {
+			return fmt.Errorf("%s bootout %s failed (exit %d): %w", serviceProgram, target, code, err)
 		}
-		return fmt.Errorf("%s bootout %s failed (exit %d)", serviceProgram, target, code)
+		return err
 	}
-	return h.waitLaunchdUnloaded(ctx, target)
+	return nil
 }
 
 func (h *Host) waitLaunchdUnloaded(ctx context.Context, target string) error {
+	started := time.Now()
 	bounded, cancel := context.WithTimeout(ctx, launchdStopTimeout)
 	defer cancel()
 	delay := launchdPollInitial
 	for {
 		_, loaded, err := h.launchdPrint(bounded, platform.ServiceLabel)
 		if err != nil {
-			return err
+			return unloadTimeoutError(ctx, bounded, target, started, err)
 		}
 		if !loaded {
 			return nil
 		}
 		if err := sleepContext(bounded, delay); err != nil {
-			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-				return fmt.Errorf("launchctl bootout %s: service still loaded after %s", target, launchdStopTimeout)
-			}
-			return err
+			return unloadTimeoutError(ctx, bounded, target, started, err)
 		}
 		delay = min(delay*launchdPollFactor, launchdPollMax)
 	}
 }
 
+func unloadTimeoutError(ctx, bounded context.Context, target string, started time.Time, err error) error {
+	if !errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	waited := launchdStopTimeout
+	if bounded.Err() == nil || ctx.Err() != nil {
+		waited = time.Since(started).Round(time.Millisecond)
+	}
+	return fmt.Errorf("launchctl bootout %s: service still loaded after %s: %w", target, waited, err)
+}
+
 // launchdStart kickstarts an already-loaded job or bootstraps the plist, then
-// confirms the job is loaded. If a kickstart races an unload, it falls back to
-// bootstrap rather than reporting success with the job gone.
+// confirms the job is loaded. If kickstart races an unload (including exit 113
+// or 3), it falls back to bootstrap rather than reporting success with the job
+// gone or failing spuriously.
 func (h *Host) launchdStart(ctx context.Context, target string) error {
 	_, loaded, err := h.launchdPrint(ctx, platform.ServiceLabel)
 	if err != nil {
 		return err
 	}
 	if loaded {
-		if err = h.serviceChecked(ctx, "kickstart", target); err != nil {
-			return err
-		}
-		_, loaded, err = h.launchdPrint(ctx, platform.ServiceLabel)
-		if err != nil || loaded {
-			return err
+		restarted, kickErr := h.launchdKickstart(ctx, target)
+		if kickErr != nil || restarted {
+			return kickErr
 		}
 	}
+	return h.launchdBootstrap(ctx)
+}
+
+func (h *Host) launchdKickstart(ctx context.Context, target string) (bool, error) {
+	code, err := h.serviceStatus(ctx, "kickstart", target)
+	if err != nil {
+		return false, err
+	}
+	if code != 0 && code != missingService && code != noSuchProcess {
+		return false, fmt.Errorf("%s kickstart %s failed (exit %d)", serviceProgram, target, code)
+	}
+	_, loaded, err := h.launchdPrint(ctx, platform.ServiceLabel)
+	if err != nil {
+		return false, err
+	}
+	if loaded && code != 0 {
+		return false, fmt.Errorf("%s kickstart %s failed (exit %d)", serviceProgram, target, code)
+	}
+	return loaded, nil
+}
+
+func (h *Host) launchdBootstrap(ctx context.Context) error {
 	layout, err := h.ServiceLayout()
 	if err != nil {
 		return err
@@ -121,7 +149,7 @@ func (h *Host) launchdStart(ctx context.Context, target string) error {
 	if err = h.serviceChecked(ctx, "bootstrap", serviceDomain(), filepath.Join(layout.Directory, platform.ServiceLabel+".plist")); err != nil {
 		return err
 	}
-	_, loaded, err = h.launchdPrint(ctx, platform.ServiceLabel)
+	_, loaded, err := h.launchdPrint(ctx, platform.ServiceLabel)
 	if err != nil {
 		return err
 	}

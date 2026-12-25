@@ -124,18 +124,26 @@ func (s Service) refreshLaunchd(ctx context.Context, report Report) error {
 	if err != nil {
 		return err
 	}
+	restartCtx := ctx
 	if current.Loaded {
-		if err = s.Host.ServiceControl(ctx, "stop", timer); err != nil {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		// Once bootout starts, finish unloading and re-bootstrapping even if a
+		// caller's short deadline (such as doctor's probe timeout) expires; the
+		// platform layer keeps its own per-operation bounds.
+		restartCtx = context.WithoutCancel(ctx)
+		if err = s.Host.ServiceControl(restartCtx, "stop", timer); err != nil {
 			return err
 		}
 	}
 	if !report.Loaded && !report.Active {
 		return nil
 	}
-	if err = s.Host.ServiceControl(ctx, "start", timer); err != nil {
+	if err = s.Host.ServiceControl(restartCtx, "start", timer); err != nil {
 		return err
 	}
-	after, err := s.Host.ServiceInspect(ctx, timer)
+	after, err := s.Host.ServiceInspect(restartCtx, timer)
 	if err != nil {
 		return err
 	}

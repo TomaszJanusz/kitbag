@@ -3,6 +3,7 @@ package unix
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,13 +16,17 @@ import (
 )
 
 type fakeLaunchctl struct {
+	onBootout        func()
 	calls            []string
+	bootoutCode      int
 	bootoutPolls     int
 	dyingPolls       int
 	bootstrapCode    int
+	kickstartCode    int
 	mu               sync.Mutex
 	loaded           bool
 	stayLoaded       bool
+	printBlocks      bool
 	bootstrapNoLoad  bool
 	kickstartUnloads bool
 }
@@ -31,8 +36,15 @@ func (f *fakeLaunchctl) run(ctx context.Context, name string, args, _ []string) 
 		return "", 0, err
 	}
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
+	block := args[0] == "print" && f.printBlocks
+	f.mu.Unlock()
+	if block {
+		<-ctx.Done()
+		return "", 0, ctx.Err()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	switch args[0] {
 	case "print-disabled":
 		return "", 0, nil
@@ -41,10 +53,7 @@ func (f *fakeLaunchctl) run(ctx context.Context, name string, args, _ []string) 
 	case "bootout":
 		return f.handleBootout()
 	case "kickstart":
-		if f.kickstartUnloads {
-			f.loaded = false
-		}
-		return "", 0, nil
+		return f.handleKickstart()
 	case "bootstrap":
 		return f.handleBootstrap()
 	default:
@@ -56,15 +65,26 @@ func (f *fakeLaunchctl) handleBootout() (string, int, error) {
 	if !f.loaded {
 		return "", missingService, nil
 	}
+	if f.onBootout != nil {
+		f.onBootout()
+	}
+	code := f.bootoutCode
 	if f.stayLoaded {
-		return "", 0, nil
+		return "", code, nil
 	}
 	if f.bootoutPolls > 0 {
 		f.dyingPolls = f.bootoutPolls
-		return "", 0, nil
+		return "", code, nil
 	}
 	f.loaded = false
-	return "", 0, nil
+	return "", code, nil
+}
+
+func (f *fakeLaunchctl) handleKickstart() (string, int, error) {
+	if f.kickstartUnloads {
+		f.loaded = false
+	}
+	return "", f.kickstartCode, nil
 }
 
 func (f *fakeLaunchctl) handleBootstrap() (string, int, error) {
@@ -337,3 +357,104 @@ func assertRecoveryMarkerHasError(t *testing.T, h *Host) {
 }
 
 var _ platform.Host = (*Host)(nil)
+
+func TestLaunchdStopTimeoutCoversExitTimeout(t *testing.T) {
+	t.Parallel()
+	const launchdDefaultExitTimeout = 20 * time.Second
+	if launchdStopTimeout < launchdDefaultExitTimeout {
+		t.Fatalf("launchdStopTimeout = %s, must be at least launchd ExitTimeOut (%s)", launchdStopTimeout, launchdDefaultExitTimeout)
+	}
+}
+
+func TestLaunchdStopTimeoutDuringPrintReportsStillLoaded(t *testing.T) {
+	t.Parallel()
+	ctl := &fakeLaunchctl{loaded: true, stayLoaded: true, printBlocks: true}
+	h := testLaunchdHost(t, ctl)
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	err := h.ServiceControl(ctx, "stop", false)
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "still loaded after") {
+		t.Fatalf("expected still-loaded timeout error, got %v", err)
+	}
+}
+
+func TestLaunchdStopHandlesNonZeroBootoutWhenUnloading(t *testing.T) {
+	t.Parallel()
+	t.Run("exit-36-unloads", func(t *testing.T) {
+		t.Parallel()
+		const inProgress = 36
+		ctl := &fakeLaunchctl{loaded: true, bootoutCode: inProgress, bootoutPolls: 2}
+		h := testLaunchdHost(t, ctl)
+		if err := h.ServiceControl(t.Context(), "stop", false); err != nil {
+			t.Fatalf("stop failed on EINPROGRESS bootout that unloaded: %v", err)
+		}
+		if ctl.isLoaded() {
+			t.Fatal("job remained loaded")
+		}
+		if err := h.ServiceControl(t.Context(), "start", false); err != nil || !ctl.isLoaded() {
+			t.Fatalf("start after EINPROGRESS bootout: err=%v loaded=%t", err, ctl.isLoaded())
+		}
+	})
+
+	t.Run("exit-36-stays-loaded", func(t *testing.T) {
+		t.Parallel()
+		const inProgress = 36
+		ctl := &fakeLaunchctl{loaded: true, bootoutCode: inProgress, stayLoaded: true}
+		h := testLaunchdHost(t, ctl)
+		ctx, cancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
+		defer cancel()
+		err := h.ServiceControl(ctx, "stop", false)
+		if err == nil || !strings.Contains(err.Error(), "exit 36") || !strings.Contains(err.Error(), "still loaded") {
+			t.Fatalf("expected error with exit 36 and still loaded, got %v", err)
+		}
+	})
+}
+
+func TestLaunchdStartFallsBackToBootstrapWhenKickstartReportsMissing(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		code    int
+		wantErr bool
+	}{
+		{"exit-113", missingService, false},
+		{"exit-3", noSuchProcess, false},
+		{"exit-1", 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctl := &fakeLaunchctl{loaded: true, kickstartUnloads: !tc.wantErr, kickstartCode: tc.code}
+			h := testLaunchdHost(t, ctl)
+			err := h.ServiceControl(t.Context(), "start", false)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("start err=%v wantErr=%t", err, tc.wantErr)
+			}
+			if !tc.wantErr && (!ctl.isLoaded() || !strings.Contains(strings.Join(ctl.history(), "\n"), "launchctl bootstrap")) {
+				t.Fatalf("expected bootstrap fallback: loaded=%t calls=%v", ctl.isLoaded(), ctl.history())
+			}
+		})
+	}
+}
+
+func TestLaunchdRecoverCompletesPastCallerDeadline(t *testing.T) {
+	t.Parallel()
+	ctl := &fakeLaunchctl{}
+	h := testLaunchdHost(t, ctl)
+	s := installLaunchdDaemon(t, h)
+	callerCtx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ctl.mu.Lock()
+	ctl.calls = nil
+	ctl.bootoutPolls = 3
+	// Cancel the caller's context as soon as bootout is sent, modeling a short
+	// caller deadline (such as doctor's 2s timeout) expiring mid-teardown.
+	ctl.onBootout = cancel
+	ctl.mu.Unlock()
+
+	now := time.Date(2026, 12, 25, 17, 30, 0, 0, time.UTC)
+	pending, err := s.RecoverVersion(callerCtx, service.RefreshRequest{DaemonVersion: "0.1.3", BinaryVersion: "0.1.5", Running: true}, now)
+	if err != nil || !pending || !ctl.isLoaded() {
+		t.Fatalf("recovery interrupted by caller deadline after bootout: pending=%t loaded=%t err=%v calls=%v", pending, ctl.isLoaded(), err, ctl.history())
+	}
+	assertNoPendingMarker(t, h)
+}
