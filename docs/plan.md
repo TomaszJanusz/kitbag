@@ -154,7 +154,11 @@ A state target absent from desired state is stale:
 [Apply](apply.md#preconditions-and-backups) discards unchanged stale links,
 copied files/trees and generated files so no dangling link or loadable skill
 copy remains beside live entries, while retaining a backup for stale merged
-settings because they can hold absorbed local keys.
+settings because they can hold absorbed local keys. Replacing an existing owned
+file or directory during sync moves the prior version into KitBag's state
+recovery directory (`<state>/backups/<step ID>`) rather than beside the
+destination, keeping agent roots free of `.before-kitbag.*` siblings while
+preserving `kitbag revert`.
 
 Moving a skill yields remove-old and create-new in one plan. There is no second
 sync to discover the old target. A source move retaining the destination needs

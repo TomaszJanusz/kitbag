@@ -8,17 +8,17 @@ import (
 	"github.com/TomaszJanusz/kitbag/internal/core/state"
 )
 
-func validateStorage(session *state.Session, p plan.Plan) error {
+func validateStorage(session *state.Session, p plan.Plan) (string, error) {
 	directory, err := session.Directory()
 	if err != nil {
-		return err
+		return "", err
 	}
 	for _, op := range p.Operations {
 		if contains(directory, op.Path) || contains(op.Path, directory) {
-			return errUsage()
+			return "", errUsage()
 		}
 	}
-	return nil
+	return directory, nil
 }
 
 func contains(parent, path string) bool {

@@ -94,7 +94,7 @@ func (s *Session) Load() (Database, error) {
 	if err != nil {
 		return Database{}, fmt.Errorf("read state: %w", err)
 	}
-	return decode(data, s.store.options.Migration)
+	return decode(data, s.store.options.Migration, filepath.Dir(s.store.path))
 }
 
 // Save validates, sorts and atomically replaces the snapshot, retaining the
@@ -112,7 +112,7 @@ func (s *Session) Save(db Database) error {
 	if err != nil {
 		return err
 	}
-	if err = validate(db); err != nil {
+	if err = validate(db, filepath.Dir(s.store.path)); err != nil {
 		return err
 	}
 	db.Backups = retainBackups(db)
@@ -175,7 +175,7 @@ func (s *Session) readExisting() ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read existing state: %w", err)
 	}
-	if _, err := decode(data, s.store.options.Migration); err != nil {
+	if _, err := decode(data, s.store.options.Migration, filepath.Dir(s.store.path)); err != nil {
 		return nil, err
 	}
 	return data, nil

@@ -80,7 +80,7 @@ func validateOwners(owners []Owner) error {
 	return nil
 }
 
-func validate(db Database) error {
+func validate(db Database, stateDir string) error {
 	if db.SchemaVersion != CurrentVersion {
 		return invalid("schema_version must match current version")
 	}
@@ -104,7 +104,7 @@ func validate(db Database) error {
 			return err
 		}
 	}
-	return errors.Join(validateBackups(db.Backups), validateStep(db.Pending))
+	return errors.Join(validateBackups(db.Backups), validateStep(db.Pending, stateDir))
 }
 
 func validateBackups(backups []Change) error {

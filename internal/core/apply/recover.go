@@ -17,34 +17,49 @@ func Recover(fsys platform.FS, session *state.Session) error {
 	if err != nil || db.Pending == nil {
 		return err
 	}
+	stateDir, err := session.Directory()
+	if err != nil {
+		return err
+	}
 	s := db.Pending
 	current, err := plan.Inspect(fsys, s.Path)
 	if err != nil {
 		return err
 	}
-	complete := current.Kind == ""
-	switch s.Action {
-	case "output":
-		complete = matches(current, *s.After)
-	case "restore":
-		complete = current == *s.Restored
+	if stepComplete(*s, current) {
+		return completeRecovery(fsys, session, &db, *s, stateDir)
 	}
-	if complete {
-		for _, reserved := range []string{s.Stage, s.Discard} {
-			if err = cleanStage(fsys, reserved); err != nil {
-				return err
-			}
-		}
-		return finish(session, &db)
-	}
-	if err = rollback(fsys, *s, current); err != nil {
+	if err = rollback(fsys, *s, current, stateDir); err != nil {
 		return err
 	}
 	db.Pending = nil
 	return session.Save(db)
 }
 
-func rollback(fsys platform.FS, s state.Step, current state.Entry) error {
+func stepComplete(s state.Step, current state.Entry) bool {
+	switch s.Action {
+	case "output":
+		return matches(current, *s.After)
+	case "restore":
+		return current == *s.Restored
+	default:
+		return current.Kind == ""
+	}
+}
+
+func completeRecovery(fsys platform.FS, session *state.Session, db *state.Database, s state.Step, stateDir string) error {
+	if err := cleanScratch(fsys, s, true); err != nil {
+		return err
+	}
+	if s.Action == "restore" && isRecoveryPath(s.From, stateDir) {
+		if err := cleanStage(fsys, s.From); err != nil {
+			return err
+		}
+	}
+	return finish(session, db)
+}
+
+func rollback(fsys platform.FS, s state.Step, current state.Entry, stateDir string) error {
 	if current != s.Before && current.Kind != "" {
 		return fmt.Errorf("recover %s: %w", s.Path, errChanged())
 	}
@@ -52,11 +67,16 @@ func rollback(fsys platform.FS, s state.Step, current state.Entry) error {
 		if err := putBack(fsys, s); err != nil {
 			return err
 		}
+	} else if current == s.Before && isRecoveryPath(s.Backup, stateDir) {
+		// Remove an orphaned cross-device recovery copy created before s.Path moved.
+		if err := cleanStage(fsys, s.Backup); err != nil {
+			return err
+		}
 	}
-	return cleanStage(fsys, s.Stage)
+	return cleanScratch(fsys, s, false)
 }
 
-// putBack renames the entry moved aside (backup or discard) to its destination.
+// putBack restores the entry moved aside (backup or discard) to its destination.
 func putBack(fsys platform.FS, s state.Step) error {
 	aside := cmp.Or(s.Backup, s.Discard)
 	if err := check(fsys, aside, s.Before); err != nil {
@@ -65,7 +85,25 @@ func putBack(fsys platform.FS, s state.Step) error {
 	if err := check(fsys, s.Path, state.Entry{}); err != nil {
 		return err
 	}
-	return fsys.Rename(aside, s.Path)
+	return moveEntry(fsys, aside, s.Path, s.Before.Hash, "", restoreStagePath(s))
+}
+
+func cleanScratch(fsys platform.FS, s state.Step, includeDiscard bool) error {
+	paths := []string{s.Stage, restoreStagePath(s)}
+	if s.Backup != "" {
+		paths = append(paths, s.Backup+".kitbag-stage")
+	}
+	if includeDiscard {
+		paths = append(paths, s.Discard, oldStagePath(s))
+	} else if s.Discard != oldStagePath(s) {
+		paths = append(paths, oldStagePath(s))
+	}
+	for _, reserved := range paths {
+		if err := cleanStage(fsys, reserved); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func cleanStage(fsys platform.FS, path string) error {

@@ -20,6 +20,7 @@ func TestPendingStepRoundTripAndValidation(t *testing.T) {
 	t.Parallel()
 	cases := invalidSteps()
 	maps.Copy(cases, invalidUndoSteps())
+	maps.Copy(cases, invalidRecoverySteps())
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -117,6 +118,27 @@ func invalidUndoSteps() map[string]func(*state.Step) {
 	}
 }
 
+func invalidRecoverySteps() map[string]func(*state.Step) {
+	return map[string]func(*state.Step){
+		"recovery unowned": func(s *state.Step) {
+			s.Before, s.Backup = state.Entry{Kind: "file", Hash: hash("a")}, "/home/kit/.local/state/kitbag/backups/step-1"
+		},
+		"recovery nested": func(s *state.Step) {
+			previous := target(s.Path)
+			s.Before, s.Previous, s.Backup = state.Entry{Kind: "file", Hash: hash("a")}, &previous, "/home/kit/.local/state/kitbag/backups/sub/step-1"
+		},
+		"recovery hidden name": func(s *state.Step) {
+			previous := target(s.Path)
+			s.Before, s.Previous, s.Backup = state.Entry{Kind: "file", Hash: hash("a")}, &previous, "/home/kit/.local/state/kitbag/backups/.stage"
+		},
+		"recovery on backup action": func(s *state.Step) {
+			previous := target(s.Path)
+			s.Action, s.After, s.Stage = "backup", nil, ""
+			s.Before, s.Previous, s.Backup = state.Entry{Kind: "file", Hash: hash("a")}, &previous, "/home/kit/.local/state/kitbag/backups/step-1"
+		},
+	}
+}
+
 func TestPendingStepVariants(t *testing.T) {
 	t.Parallel()
 	previous := target("/dest/file")
@@ -128,6 +150,7 @@ func TestPendingStepVariants(t *testing.T) {
 		// A replaced link is journaled by its text: no backup, even when unowned.
 		"discard unowned link": {Action: "output", Stage: "/dest/file.kitbag-stage.s", Discard: "/dest/file.kitbag-stage.s-old", Before: state.Entry{Kind: "link", Link: "/old/agent-config/file"}, After: &previous},
 		"adoption aside":       {Action: "backup", Before: state.Entry{Kind: "directory", Hash: hash("a")}, Backup: "/home/kit/.agents/skills-before-kitbag/.claude/skills/file"},
+		"recovery output":      {Action: "output", Stage: "/dest/file.kitbag-stage.s", Before: state.Entry{Kind: "file", Hash: hash("a")}, Backup: "/home/kit/.local/state/kitbag/backups/s", After: &previous, Previous: &previous},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

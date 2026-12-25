@@ -56,11 +56,14 @@ its caller's collections. Duplicate paths, owners and plan IDs are rejected.
 
 The journal retains the entries of the last 10 plans by default;
 `Options.HistoryLimit` accepts another positive limit (zero selects the
-default). The caller appends completed entries before Save. The store neither
-deletes external backups as history expires nor guarantees they still exist;
-revert and unmanage recheck a backup's hash before renaming it back and skip a
-missing or changed one. Backups keep the destination's permissions (private for
-new files). No contents enter JSON.
+default). The caller appends completed entries before Save. The store itself
+neither deletes external backups as history expires nor guarantees they still
+exist; [apply](apply.md#preconditions-and-backups) prunes expired internal
+recovery copies under `<state>/backups/` after a completed plan while never
+deleting user backups outside the state directory. Revert and unmanage recheck
+a backup's hash before moving it back and skip a missing or changed one. Backups
+keep the destination's permissions (private for new files). No contents enter
+JSON.
 
 ## Lock and transaction boundary
 
