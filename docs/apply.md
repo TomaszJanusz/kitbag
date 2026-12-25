@@ -66,7 +66,9 @@ immediately before destination mutation. A changed target is a conflict; a faile
 backup blocks that path's subsequent replacement. The one-time backup namespace
 is rechecked at execution too. `skip` never grants mutation permission.
 
-Backups use `<destination>.before-kitbag.<UTC time>-<sequence>`. Time has format
+Backups of unmanaged or drifted entries (first-time one-time backups, forced
+drift replacement, forced revert, and stale merged settings removals) use
+`<destination>.before-kitbag.<UTC time>-<sequence>`. Time has format
 `20060102T150405.000000000Z` (Go layout), for example
 `AGENTS.md.before-kitbag.20260102T030405.000000000Z-0`. The sequence avoids collisions
 with earlier completed steps at the same injected time; it never permits a second
@@ -76,10 +78,32 @@ backup, even after state/history loss. Matching is case-insensitive. Backups are
 renamed, never overwritten. Recovery storage may not overlap managed targets. Apply rejects destinations
 overlapping the state directory or its ancestors, protecting state and its lock.
 
-Owned file/tree replacements and stale removals of merged settings retain the
-prior entry in a uniquely named backup for the state journal (merged settings
-can hold absorbed local keys that the repository cannot reproduce). Stale
-removals of unchanged owned links, copied files/trees and generated files, as
+Replacing an existing owned file or directory (copied skills/files, generated
+instructions, or merged settings) moves the prior entry out of the agent root
+into KitBag's private state recovery directory (`<state>/backups/<step ID>`,
+using the symlink-resolved state directory so symlinked `XDG_STATE_HOME` or
+`~/.local/state` works without failing parent-symlink checks),
+never to a `.before-kitbag.*` sibling. This keeps skill/command/agent roots free
+of loadable stale duplicates and prevents backup accumulation beside managed
+files, while letting `kitbag revert` still restore the previous version. When
+the destination and state directory live on different filesystems
+(`platform.ErrCrossDevice`), apply and recovery fall back to a hash-verified
+staged copy preserving permissions before atomically swapping and removing the
+source. After a plan finishes on non-empty state, apply prunes entries under
+`<state>/backups/` whose step IDs are no longer referenced by retained history,
+original backups or a pending step (matching by step ID, and resolving recovery
+entries by step ID during `revert` and recovery, so moving or symlinking the
+state directory under a new path spelling keeps retained entries intact); a
+prune failure is reported as a warning and never fails an already-committed
+apply. Pruning is skipped on the first changing sync that starts from an empty
+state (deferring pruning by one changing sync after `state.json` loss so
+pre-existing recovery copies are not wiped immediately). User backups outside
+the state directory (`.before-kitbag.*` and `~/.agents/skills-before-kitbag/...`)
+are never automatically pruned.
+
+Stale removals of merged settings retain a sibling backup because merged
+settings can hold absorbed local keys that the repository cannot reproduce.
+Stale removals of unchanged owned links, copied files/trees and generated files, as
 well as unmanage and revert plans, instead *discard* unchanged owned output: it
 moves to a reserved `.kitbag-stage.<step ID>` sibling that is deleted once the
 step completes, so no dangling link, loadable skill copy or stale backup sibling
@@ -94,9 +118,9 @@ link would be one more skill that agents load. Output replacing
 agent-config-sync's rendering (`Operation.Replaces`) discards it too, journaled
 as previously owned output that the repository reproduces; revert of that step
 therefore reports it as discarded instead of restoring the old marker. A forced
-revert moves a changed destination to a backup. No backup is automatically
-pruned when history rotates. Existing permissions are retained by rename. New
-directories and files use 0700/0600; copies also retain source executable bits.
+revert moves a changed destination to a sibling backup. Existing permissions are
+retained by rename (and by cross-device copy). New directories and files use
+0700/0600; copies also retain source executable bits.
 Generated and merged content is always a regular file: it keeps the permission
 bits of the regular file it replaces (also when that file was just backed up),
 and is private (0600) when it is new or replaces a link. Directory copies are
@@ -107,15 +131,16 @@ are refused.
 
 Before each host step, Save atomically records one `Database.Pending` intent
 containing the expected entry, intended target, owned staging sibling, backup
-or discard sibling, plan group and prior metadata. It contains hashes/paths,
-never file bytes. Step actions are `output` (optionally `release`: the written
-settings become unowned, used by unmerge), `remove`, `backup` (an adoption move
-may name `~/.agents/skills-before-kitbag/...` instead of a sibling) and
-`restore` (rename a journaled backup `from` back, or recreate a `restored` link,
-then record or drop the journaled ownership). Each Execute groups its journal
-entries under the first step's ID. Outputs
+(sibling, adoption directory, or `<state>/backups/<step ID>` for owned output
+replacements) or discard sibling, plan group and prior metadata. It contains
+hashes/paths, never file bytes. Step actions are `output` (optionally `release`:
+the written settings become unowned, used by unmerge), `remove`, `backup` (an
+adoption move may name `~/.agents/skills-before-kitbag/...` instead of a
+sibling) and `restore` (move a journaled backup `from` back, or recreate a
+`restored` link, then record or drop the journaled ownership). Each Execute
+groups its journal entries under the first step's ID. Outputs
 are built under `<destination>.kitbag-stage.<step ID>`, checked, the old entry is
-renamed aside, then the staging entry is renamed into place. Successful steps
+moved aside, then the staging entry is renamed into place. Successful steps
 immediately Save ownership/removal plus a history entry and clear Pending before
 the next step. Metadata-only records Save immediately. History entries
 represent completed steps grouped into plans; the state history limit counts
@@ -123,11 +148,13 @@ plans.
 
 Recovery recognizes complete intended output (or the restored entry) and
 records its ownership, or restores the original entry from its backup or discard
-sibling and discards incomplete staging before replanning.
+location and discards incomplete staging before replanning.
 An interrupted backup/remove is finalized when its destination is absent. A
 changed external destination blocks recovery rather than discarding local edits.
-Recovery never needs old source bytes or a serialized executable plan. Backups
-survive recovery; only reserved staging created by this transaction is removed.
+Recovery never needs old source bytes or a serialized executable plan. User
+backups survive recovery; only reserved staging (and any orphaned cross-device
+recovery copy whose original destination never moved) created by this
+transaction is removed.
 No work is added to state.Load/Save beyond validation and serialization: state
 still has no host execution policy. Optional pending metadata extends schema 1;
 older readers fail closed on the unknown field while recovery is outstanding.

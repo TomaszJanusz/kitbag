@@ -28,10 +28,26 @@ func Execute(fsys platform.FS, session *state.Session, p plan.Plan, options Opti
 	if db.Pending != nil || p.PlanSchema != plan.SchemaVersion {
 		return result, errUsage()
 	}
-	if err = validateStorage(session, p); err != nil {
+	stateDir, err := validateStorage(session, p)
+	if err != nil {
 		return result, err
 	}
-	return executeOperations(fsys, session, &db, p, options)
+	freshState := isEmptyState(db)
+	result, err = executeOperations(fsys, session, &db, p, options, stateDir)
+	if err == nil && !freshState {
+		pruneAfterApply(fsys, session, stateDir, &db, &result)
+	}
+	return result, err
+}
+
+func isEmptyState(db state.Database) bool {
+	return len(db.Targets) == 0 && len(db.History) == 0 && len(db.Backups) == 0
+}
+
+func pruneAfterApply(fsys platform.FS, session *state.Session, stateDir string, db *state.Database, result *Result) {
+	if err := finishRecoveryPrune(fsys, session, stateDir, db, result.Changed); err != nil {
+		result.Warnings = append(result.Warnings, Diagnostic{Path: recoveryDir(stateDir), Message: err.Error()})
+	}
 }
 
 func validateOptions(p plan.Plan, options Options) error {
@@ -42,7 +58,7 @@ func validateOptions(p plan.Plan, options Options) error {
 	return err
 }
 
-func executeOperations(fsys platform.FS, session *state.Session, db *state.Database, p plan.Plan, options Options) (Result, error) {
+func executeOperations(fsys platform.FS, session *state.Session, db *state.Database, p plan.Plan, options Options, stateDir string) (Result, error) {
 	result := Result{}
 	blocked := map[string]bool{}
 	// Modes of regular files that a backup moved aside, kept by their output.
@@ -56,12 +72,8 @@ func executeOperations(fsys platform.FS, session *state.Session, db *state.Datab
 		if blocked[op.Path] {
 			continue
 		}
-		if op.Kind == plan.Backup {
-			if info, err := fsys.Lstat(op.Path); err == nil && info.Mode().IsRegular() {
-				modes[op.Path] = info.Mode().Perm()
-			}
-		}
-		err := executeStep(fsys, session, db, op, options, &group, modes[op.Path])
+		recordBackupMode(fsys, op, modes)
+		err := executeStep(fsys, session, db, op, options, &group, modes[op.Path], stateDir)
 		if errors.Is(err, errChanged()) && db.Pending == nil {
 			result.Conflicts = append(result.Conflicts, Diagnostic{op.Path, err.Error()})
 			blocked[op.Path] = true
@@ -73,6 +85,29 @@ func executeOperations(fsys platform.FS, session *state.Session, db *state.Datab
 		result.Changed = append(result.Changed, op)
 	}
 	return result, nil
+}
+
+func recordBackupMode(fsys platform.FS, op plan.Operation, modes map[string]fs.FileMode) {
+	if op.Kind != plan.Backup {
+		return
+	}
+	if info, err := fsys.Lstat(op.Path); err == nil && info.Mode().IsRegular() {
+		modes[op.Path] = info.Mode().Perm()
+	}
+}
+
+func finishRecoveryPrune(fsys platform.FS, session *state.Session, stateDir string, db *state.Database, changed []plan.Operation) error {
+	if len(changed) == 0 || db.Pending != nil {
+		return nil
+	}
+	saved, err := session.Load()
+	if err != nil {
+		return fmt.Errorf("reload state for recovery prune: %w", err)
+	}
+	if err = pruneRecovery(fsys, stateDir, saved); err != nil {
+		return fmt.Errorf("prune recovery backups: %w", err)
+	}
+	return nil
 }
 
 // changedError has value equality, allowing errors.Is without global sentinels.
@@ -108,7 +143,7 @@ func check(fsys platform.FS, path string, expected state.Entry) error {
 // executeStep runs one operation. All journal entries of one Execute share the
 // first step's ID as their plan group, which revert undoes as a unit. A nonzero
 // kept mode is that of a regular file an earlier backup step moved aside.
-func executeStep(fsys platform.FS, session *state.Session, db *state.Database, op plan.Operation, options Options, group *string, kept fs.FileMode) error {
+func executeStep(fsys platform.FS, session *state.Session, db *state.Database, op plan.Operation, options Options, group *string, kept fs.FileMode, stateDir string) error {
 	if err := checkOperation(fsys, op); err != nil {
 		return err
 	}
@@ -118,7 +153,7 @@ func executeStep(fsys platform.FS, session *state.Session, db *state.Database, o
 		}
 		return session.Save(*db)
 	}
-	step, err := prepareStep(fsys, db, op, options, *group)
+	step, err := prepareStep(fsys, db, op, options, *group, stateDir)
 	if err != nil {
 		return err
 	}
@@ -179,7 +214,7 @@ func cancelUnstarted(fsys platform.FS, session *state.Session, db *state.Databas
 			return cause
 		}
 	}
-	if err := cleanStage(fsys, s.Stage); err != nil {
+	if err := cleanScratch(fsys, *s, false); err != nil {
 		return errors.Join(cause, err)
 	}
 	db.Pending = nil

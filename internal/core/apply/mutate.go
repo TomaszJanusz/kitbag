@@ -56,7 +56,7 @@ func install(fsys platform.FS, s state.Step) error {
 	case s.Action == "output":
 		return fsys.Rename(s.Stage, s.Path)
 	case s.From != "":
-		return fsys.Rename(s.From, s.Path)
+		return moveEntry(fsys, s.From, s.Path, s.Restored.Hash, "", restoreStagePath(s))
 	default:
 		return fsys.Link(s.Restored.Link, s.Path)
 	}
@@ -181,8 +181,8 @@ func moveAside(fsys platform.FS, s state.Step, op plan.Operation) error {
 	if aside == "" {
 		return nil
 	}
-	if s.Action == "backup" && filepath.Dir(aside) != filepath.Dir(s.Path) {
-		// An explicit adoption move creates its private backup directory.
+	if filepath.Dir(aside) != filepath.Dir(s.Path) {
+		// Create private parent directories for adoption moves and state recovery storage.
 		if err := fsys.MkdirAll(filepath.Dir(aside), privateDir); err != nil {
 			return err
 		}
@@ -190,5 +190,13 @@ func moveAside(fsys platform.FS, s state.Step, op plan.Operation) error {
 	if err := check(fsys, aside, state.Entry{}); err != nil {
 		return err
 	}
-	return fsys.Rename(s.Path, aside)
+	return moveEntry(fsys, s.Path, aside, s.Before.Hash, oldStagePath(s), aside+".kitbag-stage")
+}
+
+func oldStagePath(s state.Step) string {
+	return s.Path + ".kitbag-stage." + s.ID + "-old"
+}
+
+func restoreStagePath(s state.Step) string {
+	return s.Path + ".kitbag-stage." + s.ID + "-restore"
 }

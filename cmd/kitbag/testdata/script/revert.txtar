@@ -24,6 +24,9 @@ stdout '^materialize .*/\.agents/skills/broken$'
 exec sh -c 'ls -A "$HOME"/.agents/skills'
 stdout '^broken$'
 ! stdout 'review|before-kitbag|kitbag-stage'
+exec sh -c 'ls -A "$HOME"/.codex'
+stdout '^AGENTS\.md$'
+! stdout 'before-kitbag|kitbag-stage'
 grep 'Broken' $HOME/.codex/AGENTS.md
 content $HOME/.tool.json '{}'
 exec kitbag revert --list
@@ -35,7 +38,7 @@ stdout '"history_schema": 1'
 
 # The dry run is a validated plan and changes nothing.
 exec kitbag revert --dry-run
-stdout '^\+ restore .*/\.codex/AGENTS\.md.*before-kitbag'
+stdout '^\+ restore .*/\.codex/AGENTS\.md.*/backups/'
 stdout '^\+ restore .*/\.agents/skills/review.*checkout/skills/review'
 stdout '^- discard .*/\.agents/skills/broken'
 exec kitbag revert --dry-run --json

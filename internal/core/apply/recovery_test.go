@@ -117,7 +117,7 @@ func compareRecovered(t *testing.T, h *fake.Host, store *state.Store, expected s
 }
 
 func unexpectedRecoveryEntry(name string) bool {
-	return strings.Contains(name, ".kitbag-stage.") || name == "old" || strings.HasPrefix(name, "old.") || strings.HasPrefix(name, "z-legacy-link.") || strings.HasPrefix(name, "z-legacy-output.")
+	return strings.Contains(name, ".kitbag-stage.") || name == "old" || strings.HasPrefix(name, "old.") || strings.HasPrefix(name, "tree.") || strings.HasPrefix(name, "z-legacy-link.") || strings.HasPrefix(name, "z-legacy-output.")
 }
 
 func TestCopyStageWriteInterruptionConverges(t *testing.T) {

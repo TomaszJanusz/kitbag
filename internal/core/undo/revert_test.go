@@ -237,3 +237,47 @@ func TestRevertAfterStaleSkillAndSettingsRemoval(t *testing.T) {
 	absent(t, w.h, "/home/a/copy-skill")
 	content(t, w.h, "/home/a/settings", "local-key\nrepo-key"+managed+"\n")
 }
+
+func TestRevertManagedSiblingBackupInsideUserBackupsDir(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	note := target.Target{
+		Path:       "/home/backups/notes.md",
+		SourcePath: "/repo/notes.md",
+		Kind:       target.Materialized,
+		Mode:       "copy",
+		Backup:     target.Once,
+		Owners:     owners(),
+	}
+	write(t, w.h, note.SourcePath, "v2\n")
+	write(t, w.h, note.Path, "v2\n")
+	sibling := note.Path + ".before-kitbag.20260102T030405.000000000Z-0"
+	write(t, w.h, sibling, "v1\n")
+
+	// Simulate a 0.1.4 history entry referencing a managed sibling inside ~/backups/.
+	h1 := plan.HashBytes([]byte("v1\n"))
+	h2 := plan.HashBytes([]byte("v2\n"))
+	prevTarget := state.Target{Path: note.Path, Kind: state.Copy, SourcePath: note.SourcePath, SourceHash: h1, WrittenHash: h1, Owners: owners()}
+	currTarget := state.Target{Path: note.Path, Kind: state.Copy, SourcePath: note.SourcePath, SourceHash: h2, WrittenHash: h2, Owners: owners()}
+	must(t, w.store.WithLock(func(session *state.Session) error {
+		return session.Save(state.Database{
+			SchemaVersion: state.CurrentVersion,
+			Targets:       []state.Target{currTarget},
+			History: []state.AppliedPlan{{
+				ID:        "20260102T030405.000000000Z-0",
+				AppliedAt: clock(),
+				Changes: []state.Change{{
+					Path:     note.Path,
+					Previous: &state.Previous{Kind: state.Copy, WrittenHash: h1, BackupPath: sibling, Managed: &prevTarget},
+				}},
+			}},
+		})
+	}))
+
+	outcome, err := w.revert(w.h, 1, run(undo.Options{}))
+	must(t, err)
+	if outcome.Result.Code() != apply.OK {
+		t.Fatalf("revert = %+v; want OK restoring sibling inside ~/backups/", outcome.Result)
+	}
+	content(t, w.h, note.Path, "v1\n")
+}

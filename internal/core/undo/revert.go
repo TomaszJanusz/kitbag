@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -84,6 +85,11 @@ func Revert(fsys platform.FS, session *state.Session, to int, options Options) (
 	if to < 1 || to > len(plans) {
 		return Outcome{Plan: newPlan(options.Force)}, fmt.Errorf("%w: revert --to %d, the journal holds %d plan(s): %w", rangeError{}, to, len(plans), fs.ErrInvalid)
 	}
+	resolvedState, err := session.ResolvedDirectory()
+	if err != nil {
+		return Outcome{Plan: newPlan(options.Force)}, err
+	}
+	recoveryDir := filepath.Join(resolvedState, state.RecoveryDirectory)
 	paths, oldest, newer := selected(plans[:to])
 	owners := map[string]state.Target{}
 	for _, t := range db.Targets {
@@ -92,7 +98,7 @@ func Revert(fsys platform.FS, session *state.Session, to int, options Options) (
 	p := newPlan(options.Force)
 	for _, path := range paths {
 		owner, isOwned := owners[path]
-		op, opErr := revertPath(fsys, path, oldest[path], newer[path], ownerPointer(owner, isOwned), options)
+		op, opErr := revertPath(fsys, path, oldest[path], newer[path], ownerPointer(owner, isOwned), recoveryDir, options)
 		if opErr != nil {
 			return Outcome{Plan: p}, opErr
 		}
@@ -144,7 +150,7 @@ func ownerPointer(t state.Target, ok bool) *state.Target {
 	return &t
 }
 
-func revertPath(fsys platform.FS, path string, oldest state.Change, newer *state.Change, owner *state.Target, options Options) (*plan.Operation, error) {
+func revertPath(fsys platform.FS, path string, oldest state.Change, newer *state.Change, owner *state.Target, recoveryDir string, options Options) (*plan.Operation, error) {
 	entry, warning, err := inspect(fsys, path)
 	if err != nil {
 		return nil, err
@@ -173,7 +179,7 @@ func revertPath(fsys platform.FS, path string, oldest state.Change, newer *state
 		op := skip(path, "changed since the reverted plan; left alone (use --force to move it aside)")
 		return &op, nil
 	}
-	return restoreTo(fsys, path, entry, previous, !unchanged)
+	return restoreTo(fsys, path, entry, previous, recoveryDir, !unchanged)
 }
 
 func withoutOwner(previous *state.Previous) *state.Previous {
@@ -185,7 +191,7 @@ func withoutOwner(previous *state.Previous) *state.Previous {
 	return &result
 }
 
-func restoreTo(fsys platform.FS, path string, entry state.Entry, previous *state.Previous, aside bool) (*plan.Operation, error) {
+func restoreTo(fsys platform.FS, path string, entry state.Entry, previous *state.Previous, recoveryDir string, aside bool) (*plan.Operation, error) {
 	op := plan.Operation{Path: path, Classification: plan.UpdateNeeded, Expected: &entry}
 	if aside && entry.Kind != "" {
 		op.BackupPath = path + ".before-kitbag."
@@ -200,12 +206,12 @@ func restoreTo(fsys platform.FS, path string, entry state.Entry, previous *state
 	case previous.Kind == state.Link:
 		return restoreLink(op, entry, previous), nil
 	}
-	return restoreFile(fsys, op, entry, previous)
+	return restoreFile(fsys, op, entry, previous, recoveryDir)
 }
 
 // restoreFile renames the journaled backup back. A destination already holding
 // those bytes (for example after a later revert) needs only its ownership.
-func restoreFile(fsys platform.FS, op plan.Operation, entry state.Entry, previous *state.Previous) (*plan.Operation, error) {
+func restoreFile(fsys platform.FS, op plan.Operation, entry state.Entry, previous *state.Previous, recoveryDir string) (*plan.Operation, error) {
 	if (entry.Kind == "file" || entry.Kind == "directory") && entry.Hash == previous.WrittenHash {
 		metadata := record(op.Path, previous.Managed, entry)
 		return &metadata, nil
@@ -214,7 +220,7 @@ func restoreFile(fsys platform.FS, op plan.Operation, entry state.Entry, previou
 		discarded := plan.Operation{Kind: plan.Skip, Path: op.Path, Classification: plan.UpdateNeeded, Warning: "the previous KitBag output was discarded; run kitbag sync to regenerate it"}
 		return &discarded, nil
 	}
-	return restoreBackup(fsys, op, previous)
+	return restoreBackup(fsys, op, previous, recoveryDir)
 }
 
 // restoreLink recreates the journaled link text, or only its ownership when the
@@ -229,16 +235,27 @@ func restoreLink(op plan.Operation, entry state.Entry, previous *state.Previous)
 	return &op
 }
 
-// restoreBackup renames a journaled backup back, after rechecking its hash.
-func restoreBackup(fsys platform.FS, op plan.Operation, previous *state.Previous) (*plan.Operation, error) {
-	backup, err := plan.Inspect(fsys, previous.BackupPath)
+// restoreBackup moves a journaled backup back, after rechecking its hash.
+// Internal state recovery entries are resolved by step ID inside the current
+// recovery directory so moving or symlinking the state directory does not break
+// revert.
+func restoreBackup(fsys platform.FS, op plan.Operation, previous *state.Previous, recoveryDir string) (*plan.Operation, error) {
+	backupPath := resolveBackupPath(previous, recoveryDir)
+	backup, err := plan.Inspect(fsys, backupPath)
 	if err != nil && !errors.Is(err, fs.ErrInvalid) {
 		return nil, err
 	}
 	if err != nil || backup.Kind == "" || backup.Kind == "link" || backup.Hash != previous.WrittenHash {
-		missing := skip(op.Path, "backup "+previous.BackupPath+" is missing or changed; left alone")
+		missing := skip(op.Path, "backup "+backupPath+" is missing or changed; left alone")
 		return &missing, nil
 	}
-	op.Kind, op.Restore = plan.Restore, &plan.Restoration{Backup: previous.BackupPath, Entry: backup, Owner: previous.Managed}
+	op.Kind, op.Restore = plan.Restore, &plan.Restoration{Backup: backupPath, Entry: backup, Owner: previous.Managed}
 	return &op, nil
+}
+
+func resolveBackupPath(previous *state.Previous, recoveryDir string) string {
+	if recoveryDir != "" && state.IsRecoveryBackup(previous.BackupPath) {
+		return filepath.Join(recoveryDir, filepath.Base(previous.BackupPath))
+	}
+	return previous.BackupPath
 }

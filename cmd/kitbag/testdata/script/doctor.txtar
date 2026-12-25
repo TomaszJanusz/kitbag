@@ -4,6 +4,7 @@ env KITBAG_CONFIG=$WORK/machine.toml
 env KITBAG_HOST=test
 env CODEX_HOME=
 env CLAUDE_CONFIG_DIR=
+env XDG_CONFIG_HOME=
 env SSH_AUTH_SOCK=
 gitremote $WORK/config.git seed
 exec git clone --quiet $WORK/config.git $HOME/checkout
@@ -158,6 +159,23 @@ cmp settings $HOME/.claude/settings.json
 rm $HOME/.claude/settings.json
 cp seed/kitbag.toml $HOME/checkout/kitbag.toml
 
+# Stale .before-kitbag.* entries in managed skill/command/agent roots warn
+# without deleting anything, and redact HOME in --report.
+mkdir $HOME/checkout/skills
+cp backups-seed/kitbag.toml $HOME/checkout/kitbag.toml
+agentdirs .config/opencode/skills/a.before-kitbag.20260102T030405.000000000Z-0
+cp plain $HOME/.config/opencode/skills/a.before-kitbag.20260102T030405.000000000Z-0/SKILL.md
+exec kitbag doctor
+stdout 'root-backups: found unreferenced \.before-kitbag\.\* leftovers in managed roots .*/\.config/opencode/skills/a\.before-kitbag\.20260102T030405\.000000000Z-0; fix: inspect unreferenced \.before-kitbag\.\* leftovers'
+exec kitbag doctor --json --report=$WORK/backups-report.json
+doctorschema stdout
+doctorschema backups-report.json
+grep '~/.config/opencode/skills/a\.before-kitbag\.20260102T030405\.000000000Z-0' backups-report.json
+! grep $HOME backups-report.json
+exists $HOME/.config/opencode/skills/a.before-kitbag.20260102T030405.000000000Z-0/SKILL.md
+cp seed/kitbag.toml $HOME/checkout/kitbag.toml
+rm $HOME/checkout/skills
+
 # Tool version failure exits 4 before any state lock or further probes.
 cp future $HOME/checkout/kitbag.toml
 execstatus 4 kitbag doctor
@@ -197,6 +215,12 @@ schema=1
 agent="claude"
 [targets.claude.instances.first]
 dir="~/.claude"
+-- backups-seed/kitbag.toml --
+schema=1
+[skills]
+dirs=["skills"]
+[targets.opencode]
+agent="opencode"
 -- settings --
 {"apiKey":"FAKE_settings_secret","hooks":{"a":"run # agent-config-managed","b":"run # agent-config-managed"}}
 -- default --

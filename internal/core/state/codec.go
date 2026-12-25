@@ -41,7 +41,7 @@ func (V1Migration) Migrate(previous []byte) ([]byte, error) {
 	return json.Marshal(document)
 }
 
-func decode(data []byte, migration Migration) (Database, error) {
+func decode(data []byte, migration Migration, stateDirs []string) (Database, error) {
 	version, err := schemaVersion(data)
 	if err != nil {
 		return Database{}, err
@@ -51,7 +51,7 @@ func decode(data []byte, migration Migration) (Database, error) {
 		if err != nil {
 			return Database{}, fmt.Errorf("migrate state: %w", err)
 		}
-		return decode(next, nil)
+		return decode(next, nil, stateDirs)
 	}
 	if version != CurrentVersion {
 		return Database{}, fmt.Errorf("unsupported state schema_version %d (supported %d); use a compatible kitbag or explicit migration", version, CurrentVersion)
@@ -65,7 +65,7 @@ func decode(data []byte, migration Migration) (Database, error) {
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		return Database{}, fmt.Errorf("trailing state data: %w", fs.ErrInvalid)
 	}
-	if err := validate(db); err != nil {
+	if err := validate(db, stateDirs); err != nil {
 		return Database{}, err
 	}
 	return db, nil

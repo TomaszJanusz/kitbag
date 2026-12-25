@@ -8,17 +8,25 @@ import (
 	"github.com/TomaszJanusz/kitbag/internal/core/state"
 )
 
-func validateStorage(session *state.Session, p plan.Plan) error {
-	directory, err := session.Directory()
+func validateStorage(session *state.Session, p plan.Plan) (string, error) {
+	logical, err := session.Directory()
 	if err != nil {
-		return err
+		return "", err
+	}
+	resolved, err := session.ResolvedDirectory()
+	if err != nil {
+		return "", err
 	}
 	for _, op := range p.Operations {
-		if contains(directory, op.Path) || contains(op.Path, directory) {
-			return errUsage()
+		if overlapsDir(logical, op.Path) || overlapsDir(resolved, op.Path) {
+			return "", errUsage()
 		}
 	}
-	return nil
+	return resolved, nil
+}
+
+func overlapsDir(dir, path string) bool {
+	return contains(dir, path) || contains(path, dir)
 }
 
 func contains(parent, path string) bool {
