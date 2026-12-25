@@ -4,11 +4,13 @@ import (
 	"errors"
 	"io/fs"
 	"maps"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/TomaszJanusz/kitbag/internal/core/state"
+	"github.com/TomaszJanusz/kitbag/internal/platform/fake"
 )
 
 func pendingStep() *state.Step {
@@ -169,4 +171,47 @@ func TestPendingStepVariants(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestResolvedDirectoryFollowsSymlinkedStateHome(t *testing.T) {
+	t.Parallel()
+	h := fake.New(fake.WithEnv(map[string]string{
+		"HOME":           "/home/kit",
+		"XDG_STATE_HOME": "/home/kit/statelink",
+	}))
+	const testDirPerm = 0o700
+	if err := h.MkdirAll("/mnt/disk/real-state", testDirPerm); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.MkdirAll("/home/kit", testDirPerm); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Link("/mnt/disk/real-state", "/home/kit/statelink"); err != nil {
+		t.Fatal(err)
+	}
+	store, err := state.New(h, h, state.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	withLock(t, store, func(session *state.Session) error {
+		resolved, resErr := session.ResolvedDirectory()
+		if resErr != nil {
+			return resErr
+		}
+		want := "/mnt/disk/real-state/kitbag"
+		if resolved != want {
+			t.Fatalf("resolved = %q; want %q", resolved, want)
+		}
+		previous := target("/dest/file")
+		db := snapshot()
+		db.Pending = &state.Step{
+			ID: "s", At: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), Path: previous.Path,
+			Action: "output", Stage: previous.Path + ".kitbag-stage.s",
+			Before:   state.Entry{Kind: "file", Hash: hash("a")},
+			Backup:   filepath.Join(resolved, state.RecoveryDirectory, "s"),
+			After:    &previous,
+			Previous: &previous,
+		}
+		return session.Save(db)
+	})
 }

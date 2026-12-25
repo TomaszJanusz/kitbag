@@ -32,7 +32,22 @@ func Execute(fsys platform.FS, session *state.Session, p plan.Plan, options Opti
 	if err != nil {
 		return result, err
 	}
-	return executeOperations(fsys, session, &db, p, options, stateDir)
+	freshState := isEmptyState(db)
+	result, err = executeOperations(fsys, session, &db, p, options, stateDir)
+	if err == nil && !freshState {
+		pruneAfterApply(fsys, session, stateDir, &db, &result)
+	}
+	return result, err
+}
+
+func isEmptyState(db state.Database) bool {
+	return len(db.Targets) == 0 && len(db.History) == 0 && len(db.Backups) == 0
+}
+
+func pruneAfterApply(fsys platform.FS, session *state.Session, stateDir string, db *state.Database, result *Result) {
+	if err := finishRecoveryPrune(fsys, session, stateDir, db, result.Changed); err != nil {
+		result.Warnings = append(result.Warnings, Diagnostic{Path: recoveryDir(stateDir), Message: err.Error()})
+	}
 }
 
 func validateOptions(p plan.Plan, options Options) error {
@@ -68,9 +83,6 @@ func executeOperations(fsys platform.FS, session *state.Session, db *state.Datab
 			return result, fmt.Errorf("apply %s: %w", op.Path, err)
 		}
 		result.Changed = append(result.Changed, op)
-	}
-	if err := finishRecoveryPrune(fsys, session, stateDir, db, result.Changed); err != nil {
-		return result, err
 	}
 	return result, nil
 }

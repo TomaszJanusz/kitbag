@@ -15,7 +15,7 @@ const AsideDirectory = "skills-before-kitbag"
 // every agent root.
 const RecoveryDirectory = "backups"
 
-func validateStep(s *Step, stateDir string) error {
+func validateStep(s *Step, stateDirs []string) error {
 	if s == nil {
 		return nil
 	}
@@ -31,7 +31,7 @@ func validateStep(s *Step, stateDir string) error {
 	if err := validateEntry(s.Before); err != nil {
 		return err
 	}
-	if err := validateStepPaths(s, stateDir); err != nil {
+	if err := validateStepPaths(s, stateDirs); err != nil {
 		return err
 	}
 	return validateStepTargets(s)
@@ -99,9 +99,9 @@ func validateStepTargets(s *Step) error {
 	return nil
 }
 
-func validateStepPaths(s *Step, stateDir string) error {
+func validateStepPaths(s *Step, stateDirs []string) error {
 	for _, item := range []struct{ path, prefix string }{{s.Stage, s.Path + ".kitbag-stage."}, {s.Discard, s.Path + ".kitbag-stage."}, {s.Backup, s.Path + ".before-kitbag."}} {
-		if err := validateStepPath(s, item.path, item.prefix, stateDir); err != nil {
+		if err := validateStepPath(s, item.path, item.prefix, stateDirs); err != nil {
 			return err
 		}
 	}
@@ -114,7 +114,7 @@ func validateStepPaths(s *Step, stateDir string) error {
 	return nil
 }
 
-func validateStepPath(s *Step, path, prefix, stateDir string) error {
+func validateStepPath(s *Step, path, prefix string, stateDirs []string) error {
 	if path == "" {
 		return nil
 	}
@@ -124,7 +124,7 @@ func validateStepPath(s *Step, path, prefix, stateDir string) error {
 	if reservedSibling(path, s.Path, prefix) {
 		return nil
 	}
-	if path == s.Backup && (aside(s) || recoveryBackup(s, stateDir)) {
+	if path == s.Backup && (aside(s) || recoveryBackup(s, stateDirs)) {
 		return nil
 	}
 	return invalid("pending path must be a reserved sibling")
@@ -136,13 +136,22 @@ func aside(s *Step) bool {
 }
 
 // recoveryBackup permits only an owned output replacement backup stored
-// directly under KitBag's state recovery directory.
-func recoveryBackup(s *Step, stateDir string) bool {
-	if s.Action != "output" || s.Previous == nil || stateDir == "" {
+// directly under KitBag's state recovery directory (logical or symlink-resolved).
+func recoveryBackup(s *Step, stateDirs []string) bool {
+	if s.Action != "output" || s.Previous == nil {
 		return false
 	}
 	base := filepath.Base(s.Backup)
-	return filepath.Dir(s.Backup) == filepath.Join(stateDir, RecoveryDirectory) && base != "" && !strings.HasPrefix(base, ".")
+	if base == "" || strings.HasPrefix(base, ".") {
+		return false
+	}
+	dir := filepath.Dir(s.Backup)
+	for _, stateDir := range stateDirs {
+		if stateDir != "" && dir == filepath.Join(stateDir, RecoveryDirectory) {
+			return true
+		}
+	}
+	return false
 }
 
 func reservedSibling(path, destination, prefix string) bool {

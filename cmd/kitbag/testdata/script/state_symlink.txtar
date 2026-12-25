@@ -1,0 +1,73 @@
+# When XDG_STATE_HOME (or ~/.local/state) is reached through a symlink,
+# updating owned files/skills and reverting them must still succeed without
+# wedging state.json in an unrecoverable Pending step.
+env KITBAG_CONFIG=$WORK/machine.toml
+env KITBAG_HOST=test
+env CLAUDE_CONFIG_DIR=
+env XDG_CONFIG_HOME=
+mkdir $HOME/real-state
+exec ln -s $HOME/real-state $HOME/statelink
+env XDG_STATE_HOME=$HOME/statelink
+gitremote $WORK/config.git seed
+exec git clone --quiet $WORK/config.git $HOME/checkout
+agentdirs .codex .config/opencode
+
+exec kitbag sync --no-pull
+! stderr .
+grep 'Rules v1' $HOME/.codex/AGENTS.md
+cmp $HOME/.config/opencode/skills/a/SKILL.md seed/skills/a/SKILL.md
+
+# Update both generated instructions and a copy-mode skill through symlinked state.
+cp rules-v2.md $HOME/checkout/global/AGENTS.md
+cp skill-v2.md $HOME/checkout/skills/a/SKILL.md
+exec kitbag sync --no-pull
+! stderr .
+grep 'Rules v2' $HOME/.codex/AGENTS.md
+cmp $HOME/.config/opencode/skills/a/SKILL.md skill-v2.md
+exec sh -c 'ls -A "$HOME"/.codex "$HOME"/.config/opencode/skills'
+! stdout 'before-kitbag|kitbag-stage'
+
+# Status and repeat sync stay healthy; no pending step wedged state.json.
+exec kitbag status --json
+stdout '"conflict": 0'
+exec kitbag sync --no-pull
+nooutput
+
+# Revert restores v1 from the resolved real-state recovery directory.
+exec kitbag revert
+! stderr .
+grep 'Rules v1' $HOME/.codex/AGENTS.md
+cmp $HOME/.config/opencode/skills/a/SKILL.md seed/skills/a/SKILL.md
+exec sh -c 'ls -A "$HOME"/.codex "$HOME"/.config/opencode/skills'
+! stdout 'before-kitbag|kitbag-stage'
+
+-- machine.toml --
+schema = 1
+[repo]
+url = "local-config"
+path = "~/checkout"
+branch = "main"
+-- seed/kitbag.toml --
+schema = 1
+[instructions]
+source = "global/AGENTS.md"
+[skills]
+dirs = ["skills"]
+[targets.codex]
+agent = "codex"
+[targets.opencode]
+agent = "opencode"
+-- seed/global/AGENTS.md --
+Rules v1.
+-- seed/skills/a/SKILL.md --
+---
+name: a
+---
+Skill v1.
+-- rules-v2.md --
+Rules v2.
+-- skill-v2.md --
+---
+name: a
+---
+Skill v2.

@@ -59,8 +59,14 @@ The journal retains the entries of the last 10 plans by default;
 default). The caller appends completed entries before Save. The store itself
 neither deletes external backups as history expires nor guarantees they still
 exist; [apply](apply.md#preconditions-and-backups) prunes expired internal
-recovery copies under `<state>/backups/` after a completed plan while never
-deleting user backups outside the state directory. Revert and unmanage recheck
+recovery copies under `<state>/backups/` after a completed plan on non-empty
+state (skipping pruning on freshly created/recreated state after `state.json`
+loss and warning rather than failing apply if pruning fails), while never
+deleting user backups outside the state directory. While a `Pending` step
+pointing into `<state>/backups/<step ID>` is outstanding, older binaries (such
+as an un-restarted 0.1.4 daemon) fail closed on `state.json` validation until a
+newer binary recovers it; completed history entries remain compatible with
+schema 2. Revert and unmanage recheck
 a backup's hash before moving it back and skip a missing or changed one. Backups
 keep the destination's permissions (private for new files). No contents enter
 JSON.

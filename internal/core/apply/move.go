@@ -18,8 +18,17 @@ func recoveryPath(stateDir, id string) string {
 	return filepath.Join(recoveryDir(stateDir), id)
 }
 
-func isRecoveryPath(path, stateDir string) bool {
-	return path != "" && stateDir != "" && filepath.Dir(path) == recoveryDir(stateDir)
+func isRecoveryPath(path string, stateDirs []string) bool {
+	if path == "" {
+		return false
+	}
+	dir := filepath.Dir(path)
+	for _, stateDir := range stateDirs {
+		if stateDir != "" && dir == recoveryDir(stateDir) {
+			return true
+		}
+	}
+	return false
 }
 
 // moveEntry renames src to dst, falling back to a hash-verified staged copy

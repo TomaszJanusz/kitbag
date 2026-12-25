@@ -34,7 +34,15 @@ func prepareStep(fsys platform.FS, db *state.Database, op plan.Operation, option
 	if s.Before.Kind == "" {
 		return s, nil
 	}
-	return s, setAside(s, op, stateDir)
+	if err = setAside(s, op, stateDir); err != nil {
+		return nil, err
+	}
+	if s.Backup != "" {
+		if err = check(fsys, s.Backup, state.Entry{}); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
 }
 
 // setAside chooses where the old entry goes: a journaled sibling backup (for

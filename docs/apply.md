@@ -80,17 +80,23 @@ overlapping the state directory or its ancestors, protecting state and its lock.
 
 Replacing an existing owned file or directory (copied skills/files, generated
 instructions, or merged settings) moves the prior entry out of the agent root
-into KitBag's private state recovery directory (`<state>/backups/<step ID>`),
+into KitBag's private state recovery directory (`<state>/backups/<step ID>`,
+using the symlink-resolved state directory so symlinked `XDG_STATE_HOME` or
+`~/.local/state` works without failing parent-symlink checks),
 never to a `.before-kitbag.*` sibling. This keeps skill/command/agent roots free
 of loadable stale duplicates and prevents backup accumulation beside managed
 files, while letting `kitbag revert` still restore the previous version. When
 the destination and state directory live on different filesystems
 (`platform.ErrCrossDevice`), apply and recovery fall back to a hash-verified
 staged copy preserving permissions before atomically swapping and removing the
-source. After a plan finishes, apply prunes entries under `<state>/backups/`
-that are no longer referenced by retained history, original backups or a pending
-step; user backups outside the state directory (`.before-kitbag.*` and
-`~/.agents/skills-before-kitbag/...`) are never automatically pruned.
+source. After a plan finishes on non-empty state, apply prunes entries under
+`<state>/backups/` that are no longer referenced by retained history, original
+backups or a pending step; a prune failure is reported as a warning and never
+fails an already-committed apply, and pruning is skipped when state started
+empty (e.g. after `state.json` loss) so pre-existing recovery copies are not
+wiped on the first sync. User backups outside the state directory
+(`.before-kitbag.*` and `~/.agents/skills-before-kitbag/...`) are never
+automatically pruned.
 
 Stale removals of merged settings retain a sibling backup because merged
 settings can hold absorbed local keys that the repository cannot reproduce.

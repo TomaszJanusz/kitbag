@@ -94,7 +94,7 @@ func (s *Session) Load() (Database, error) {
 	if err != nil {
 		return Database{}, fmt.Errorf("read state: %w", err)
 	}
-	return decode(data, s.store.options.Migration, filepath.Dir(s.store.path))
+	return decode(data, s.store.options.Migration, s.stateDirs())
 }
 
 // Save validates, sorts and atomically replaces the snapshot, retaining the
@@ -112,7 +112,7 @@ func (s *Session) Save(db Database) error {
 	if err != nil {
 		return err
 	}
-	if err = validate(db, filepath.Dir(s.store.path)); err != nil {
+	if err = validate(db, s.stateDirs()); err != nil {
 		return err
 	}
 	db.Backups = retainBackups(db)
@@ -175,7 +175,7 @@ func (s *Session) readExisting() ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read existing state: %w", err)
 	}
-	if _, err := decode(data, s.store.options.Migration, filepath.Dir(s.store.path)); err != nil {
+	if _, err := decode(data, s.store.options.Migration, s.stateDirs()); err != nil {
 		return nil, err
 	}
 	return data, nil
@@ -220,4 +220,26 @@ func (s *Session) Directory() (string, error) {
 		return "", fs.ErrClosed
 	}
 	return filepath.Dir(s.store.path), nil
+}
+
+// ResolvedDirectory returns the state directory with any parent symlinks
+// resolved through the host filesystem. Recovery storage uses this real path so
+// precondition inspection succeeds even when XDG_STATE_HOME or ~/.local/state
+// is a symlink.
+func (s *Session) ResolvedDirectory() (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.active {
+		return "", fs.ErrClosed
+	}
+	return resolvePath(s.store.fs, filepath.Dir(s.store.path))
+}
+
+func (s *Session) stateDirs() []string {
+	logical := filepath.Dir(s.store.path)
+	resolved, err := resolvePath(s.store.fs, logical)
+	if err != nil || resolved == logical {
+		return []string{logical}
+	}
+	return []string{logical, resolved}
 }
