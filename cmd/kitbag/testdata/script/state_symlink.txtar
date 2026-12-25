@@ -41,6 +41,29 @@ cmp $HOME/.config/opencode/skills/a/SKILL.md seed/skills/a/SKILL.md
 exec sh -c 'ls -A "$HOME"/.codex "$HOME"/.config/opencode/skills'
 ! stdout 'before-kitbag|kitbag-stage'
 
+# Moving the state directory behind a symlink (changing its path spelling) must
+# not break revert or cause the next sync to prune still-referenced backups.
+exec kitbag sync --no-pull
+! stderr .
+grep 'Rules v2' $HOME/.codex/AGENTS.md
+exec mv $HOME/real-state $HOME/moved-state
+rm $HOME/statelink
+exec ln -s $HOME/moved-state $HOME/statelink
+exec kitbag revert --dry-run
+! stdout 'missing or changed'
+stdout '^\+ restore .*/\.codex/AGENTS\.md.*/moved-state/kitbag/backups/'
+cp rules-v3.md $HOME/checkout/global/AGENTS.md
+cp skill-v3.md $HOME/checkout/skills/a/SKILL.md
+exec kitbag sync --no-pull
+! stderr .
+grep 'Rules v3' $HOME/.codex/AGENTS.md
+cmp $HOME/.config/opencode/skills/a/SKILL.md skill-v3.md
+# Revert across the move restores v1 (plan 2 before the v3 sync).
+exec kitbag revert --to 2
+! stderr .
+grep 'Rules v1' $HOME/.codex/AGENTS.md
+cmp $HOME/.config/opencode/skills/a/SKILL.md seed/skills/a/SKILL.md
+
 -- machine.toml --
 schema = 1
 [repo]
@@ -66,8 +89,15 @@ name: a
 Skill v1.
 -- rules-v2.md --
 Rules v2.
+-- rules-v3.md --
+Rules v3.
 -- skill-v2.md --
 ---
 name: a
 ---
 Skill v2.
+-- skill-v3.md --
+---
+name: a
+---
+Skill v3.

@@ -59,9 +59,10 @@ The journal retains the entries of the last 10 plans by default;
 default). The caller appends completed entries before Save. The store itself
 neither deletes external backups as history expires nor guarantees they still
 exist; [apply](apply.md#preconditions-and-backups) prunes expired internal
-recovery copies under `<state>/backups/` after a completed plan on non-empty
-state (skipping pruning on freshly created/recreated state after `state.json`
-loss and warning rather than failing apply if pruning fails), while never
+recovery copies under `<state>/backups/` by step ID after a completed plan on
+non-empty state (skipping pruning on the first changing sync that starts from
+an empty state—deferring pruning by one sync after `state.json` loss—and
+warning rather than failing apply if pruning fails), while never
 deleting user backups outside the state directory. While a `Pending` step
 pointing into `<state>/backups/<step ID>` is outstanding, older binaries (such
 as an un-restarted 0.1.4 daemon) fail closed on `state.json` validation until a

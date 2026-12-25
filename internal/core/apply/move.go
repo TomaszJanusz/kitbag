@@ -118,7 +118,9 @@ func copyDirPreserve(fsys platform.FS, src, dst string, perm fs.FileMode) error 
 
 // pruneRecovery deletes expired recovery entries under <stateDir>/backups that
 // are no longer referenced by retained history, original backups or a pending
-// step. User backups outside stateDir are never touched.
+// step. Matching by entry name (step ID) keeps references valid even if the
+// state directory was moved or symlinked under a new spelling. User backups
+// outside stateDir are never touched.
 func pruneRecovery(fsys platform.FS, stateDir string, db state.Database) error {
 	dir := recoveryDir(stateDir)
 	entries, err := fsys.ReadDir(dir)
@@ -128,37 +130,41 @@ func pruneRecovery(fsys platform.FS, stateDir string, db state.Database) error {
 	if err != nil {
 		return err
 	}
-	keep := referencedBackups(db)
+	keepNames := referencedRecoveryNames(db)
 	for _, entry := range entries {
-		full := filepath.Join(dir, entry.Name())
-		if keep[full] {
+		if keepNames[entry.Name()] {
 			continue
 		}
-		if err = removeStage(fsys, full); err != nil {
+		if err = removeStage(fsys, filepath.Join(dir, entry.Name())); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func referencedBackups(db state.Database) map[string]bool {
+func referencedRecoveryNames(db state.Database) map[string]bool {
 	keep := map[string]bool{}
 	for _, entry := range db.History {
-		addChangeBackups(keep, entry.Changes)
+		addRecoveryNames(keep, entry.Changes)
 	}
-	addChangeBackups(keep, db.Backups)
+	addRecoveryNames(keep, db.Backups)
 	if db.Pending != nil {
-		keep[db.Pending.Backup] = true
-		keep[db.Pending.From] = true
+		addRecoveryPathName(keep, db.Pending.Backup)
+		addRecoveryPathName(keep, db.Pending.From)
 	}
-	delete(keep, "")
 	return keep
 }
 
-func addChangeBackups(keep map[string]bool, changes []state.Change) {
+func addRecoveryNames(keep map[string]bool, changes []state.Change) {
 	for _, change := range changes {
-		if change.Previous != nil && change.Previous.BackupPath != "" {
-			keep[change.Previous.BackupPath] = true
+		if change.Previous != nil {
+			addRecoveryPathName(keep, change.Previous.BackupPath)
 		}
+	}
+}
+
+func addRecoveryPathName(keep map[string]bool, path string) {
+	if path != "" && filepath.Base(filepath.Dir(path)) == state.RecoveryDirectory {
+		keep[filepath.Base(path)] = true
 	}
 }

@@ -11,77 +11,82 @@ import (
 
 const maxSymlinkHops = 40
 
-// resolvePath resolves any symbolic links in path (and its existing parent
-// components) through fsys, returning a clean absolute path. Missing trailing
-// components are appended lexically without error.
+// resolvePath resolves symbolic links in path component by component through
+// fsys (matching filepath.EvalSymlinks semantics, so ".." is applied after
+// expanding preceding symlinks rather than collapsed lexically). Missing
+// trailing components are kept verbatim.
 func resolvePath(fsys platform.FS, path string) (string, error) {
 	if err := validPath(path); err != nil {
 		return "", err
 	}
-	current := path
-	for range maxSymlinkHops {
-		next, expanded, err := expandFirstLink(fsys, current)
+	resolved, parts := splitRootAndParts(path)
+	hops := 0
+	for len(parts) > 0 {
+		part := parts[0]
+		parts = parts[1:]
+		var err error
+		resolved, parts, hops, err = stepResolve(fsys, resolved, part, parts, hops, path)
 		if err != nil {
 			return "", err
 		}
-		if !expanded {
-			return next, nil
-		}
-		current = next
 	}
-	return "", invalid("too many symbolic links in state directory: " + path)
+	return filepath.Clean(resolved), nil
 }
 
-func expandFirstLink(fsys platform.FS, path string) (string, bool, error) {
-	prefixes := pathPrefixes(path)
-	for i, prefix := range prefixes {
-		info, err := fsys.Lstat(prefix)
-		if errors.Is(err, fs.ErrNotExist) {
-			return path, false, nil
-		}
-		if err != nil {
-			return "", false, err
-		}
-		if info.Mode()&fs.ModeSymlink == 0 {
-			continue
-		}
-		target, err := fsys.ReadLink(prefix)
-		if err != nil {
-			return "", false, err
-		}
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(filepath.Dir(prefix), target)
-		}
-		joined := appendSuffix(filepath.Clean(target), prefixes[i+1:])
-		return filepath.Clean(joined), true, nil
+func stepResolve(fsys platform.FS, resolved, part string, rest []string, hops int, orig string) (string, []string, int, error) {
+	if part == "" || part == "." {
+		return resolved, rest, hops, nil
 	}
-	return path, false, nil
+	if part == ".." {
+		return filepath.Dir(resolved), rest, hops, nil
+	}
+	candidate := filepath.Join(resolved, part)
+	info, err := fsys.Lstat(candidate)
+	if errors.Is(err, fs.ErrNotExist) {
+		return candidate, rest, hops, nil
+	}
+	if err != nil {
+		return "", nil, hops, err
+	}
+	if info.Mode()&fs.ModeSymlink == 0 {
+		return candidate, rest, hops, nil
+	}
+	return followSymlink(fsys, resolved, candidate, rest, hops, orig)
 }
 
-// pathPrefixes returns each non-root ancestor prefix of path in top-down order.
-func pathPrefixes(path string) []string {
-	var prefixes []string
-	for cur := path; ; cur = filepath.Dir(cur) {
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			break
-		}
-		prefixes = append(prefixes, cur)
+func followSymlink(fsys platform.FS, resolved, candidate string, rest []string, hops int, orig string) (string, []string, int, error) {
+	hops++
+	if hops > maxSymlinkHops {
+		return "", nil, hops, invalid("too many symbolic links in state directory: " + orig)
 	}
-	for i, j := 0, len(prefixes)-1; i < j; i, j = i+1, j-1 {
-		prefixes[i], prefixes[j] = prefixes[j], prefixes[i]
+	target, err := fsys.ReadLink(candidate)
+	if err != nil {
+		return "", nil, hops, err
 	}
-	return prefixes
+	nextResolved := resolved
+	var targetParts []string
+	if filepath.IsAbs(target) {
+		nextResolved, targetParts = splitRootAndParts(target)
+	} else {
+		targetParts = splitRelativeParts(target)
+	}
+	nextParts := make([]string, 0, len(targetParts)+len(rest))
+	nextParts = append(nextParts, targetParts...)
+	nextParts = append(nextParts, rest...)
+	return nextResolved, nextParts, hops, nil
 }
 
-func appendSuffix(base string, remaining []string) string {
-	if len(remaining) == 0 {
-		return base
+func splitRootAndParts(path string) (string, []string) {
+	vol := filepath.VolumeName(path)
+	sep := string(filepath.Separator)
+	root := vol + sep
+	trimmed := strings.TrimPrefix(path[len(vol):], sep)
+	return root, splitRelativeParts(trimmed)
+}
+
+func splitRelativeParts(path string) []string {
+	if path == "" {
+		return nil
 	}
-	parts := make([]string, 0, len(remaining)+1)
-	parts = append(parts, base)
-	for _, p := range remaining {
-		parts = append(parts, filepath.Base(p))
-	}
-	return strings.Join(parts, string(filepath.Separator))
+	return strings.Split(filepath.ToSlash(path), "/")
 }

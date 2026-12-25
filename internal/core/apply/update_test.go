@@ -19,22 +19,7 @@ import (
 func TestUpdateLeavesNoSiblingBackups(t *testing.T) {
 	t.Parallel()
 	h, store := testHost(t)
-	copySkill := declaration("a")
-	copySkill.Mode = "copy"
-	linkSkill := declaration("b")
-	linkSkill.Mode = "link"
-	inst := declaration("AGENTS.md")
-	inst.Path = "/home/codex/AGENTS.md"
-	inst.Kind, inst.SourcePath, inst.Content = target.Generated, "", []byte("rules v1\n")
-	settings := declaration("settings.json")
-	settings.Kind, settings.SourcePath, settings.Content, settings.Merger = target.Merged, "", []byte("hook v1\n"), staticMerger{}
-
-	write(t, h, filepath.Join(copySkill.SourcePath, "SKILL.md"), "name: a\nv1\n")
-	write(t, h, filepath.Join(linkSkill.SourcePath, "SKILL.md"), "name: b\nv1\n")
-	// Pre-existing user file: first adoption must still keep one sibling backup.
-	adopted := declaration("CLAUDE.md")
-	adopted.Kind, adopted.SourcePath, adopted.Content = target.Generated, "", []byte("claude v1\n")
-	write(t, h, adopted.Path, "user original\n")
+	copySkill, linkSkill, inst, settings, adopted := setupUpdateTargets(t, h)
 
 	assertCode(t, run(t, h, store, request(copySkill, linkSkill, inst, settings, adopted), options("link")), apply.OK)
 
@@ -51,7 +36,32 @@ func TestUpdateLeavesNoSiblingBackups(t *testing.T) {
 	content(t, h, filepath.Join(copySkill.Path, "SKILL.md"), "name: a\nv3\n")
 	content(t, h, inst.Path, "rules v3\n")
 	content(t, h, adopted.Path, "claude v3\n")
+	assertUpdateBackupsInState(t, h, store, []string{copySkill.Path, inst.Path, settings.Path, adopted.Path})
+}
 
+func setupUpdateTargets(t *testing.T, h *fake.Host) (copySkill, linkSkill, inst, settings, adopted target.Target) {
+	t.Helper()
+	copySkill = declaration("a")
+	copySkill.Mode = "copy"
+	linkSkill = declaration("b")
+	linkSkill.Mode = "link"
+	inst = declaration("AGENTS.md")
+	inst.Path = "/home/codex/AGENTS.md"
+	inst.Kind, inst.SourcePath, inst.Content = target.Generated, "", []byte("rules v1\n")
+	settings = declaration("settings.json")
+	settings.Kind, settings.SourcePath, settings.Content, settings.Merger = target.Merged, "", []byte("hook v1\n"), staticMerger{}
+	adopted = declaration("CLAUDE.md")
+	adopted.Kind, adopted.SourcePath, adopted.Content = target.Generated, "", []byte("claude v1\n")
+
+	write(t, h, filepath.Join(copySkill.SourcePath, "SKILL.md"), "name: a\nv1\n")
+	write(t, h, filepath.Join(linkSkill.SourcePath, "SKILL.md"), "name: b\nv1\n")
+	// Pre-existing user file: first adoption must still keep one sibling backup.
+	write(t, h, adopted.Path, "user original\n")
+	return copySkill, linkSkill, inst, settings, adopted
+}
+
+func assertUpdateBackupsInState(t *testing.T, h *fake.Host, store *state.Store, paths []string) {
+	t.Helper()
 	// Only the one-time first-adoption backup of CLAUDE.md may exist as a sibling.
 	gotSiblings := siblings(t, h, "/home/instance")
 	if len(gotSiblings) != 1 || !strings.HasPrefix(gotSiblings[0], "CLAUDE.md.before-kitbag.") {
@@ -67,7 +77,7 @@ func TestUpdateLeavesNoSiblingBackups(t *testing.T) {
 	must(t, err)
 	db := database(t, store)
 	prefix := filepath.Join(dirs.State, state.RecoveryDirectory) + string(filepath.Separator)
-	for _, path := range []string{copySkill.Path, inst.Path, settings.Path, adopted.Path} {
+	for _, path := range paths {
 		prev := lastJournaled(t, db, path)
 		if prev == nil || prev.Managed == nil || !strings.HasPrefix(prev.BackupPath, prefix) {
 			t.Fatalf("%s journal = %+v; want recovery backup under %s", path, prev, prefix)
@@ -241,7 +251,7 @@ func TestCrossDeviceDoubleInterruptionConverges(t *testing.T) {
 func testCrossDeviceDoubleStep(t *testing.T, n int) bool {
 	t.Helper()
 	const maxRecoveryMutations = 30
-	for m := 0; m < maxRecoveryMutations; m++ {
+	for m := range maxRecoveryMutations {
 		h, xfs, dirs, skill := setupCrossDeviceSkill(t)
 		write(t, h, filepath.Join(skill.SourcePath, "SKILL.md"), "v2\n")
 
@@ -422,26 +432,18 @@ func TestCrossDeviceAdoptionMoveInterruptionConverges(t *testing.T) {
 	t.Parallel()
 	const maxMutations = 30
 	for n := 1; n < maxMutations; n++ {
-		h := fake.New(fake.WithEnv(map[string]string{"HOME": "/home"}))
-		asideRoot := "/home/.agents/skills-before-kitbag"
-		xfs := crossDeviceFS{FS: h, outsideDir: asideRoot}
-		skillPath := "/home/instance/skill"
-		backupPath := asideRoot + "/instance/skill"
-		write(t, h, filepath.Join(skillPath, "SKILL.md"), "user skill\n")
-
-		expected, err := plan.Inspect(xfs, skillPath)
-		must(t, err)
-		p := plan.Plan{
-			PlanSchema: plan.SchemaVersion,
-			Operations: []plan.Operation{{
-				Kind:           plan.Backup,
-				Path:           skillPath,
-				BackupPath:     backupPath,
-				Classification: plan.UnmanagedObstacle,
-				Expected:       &expected,
-			}},
-			Observations: []plan.Observation{{Path: skillPath, Classification: plan.UnmanagedObstacle}},
+		if !testCrossDeviceAdoptionDoubleStep(t, n) {
+			return
 		}
+	}
+	t.Fatal("did not reach clean adoption boundary")
+}
+
+func testCrossDeviceAdoptionDoubleStep(t *testing.T, n int) bool {
+	t.Helper()
+	const maxRecoveryMutations = 20
+	for m := range maxRecoveryMutations {
+		h, xfs, skillPath, backupPath, p := setupCrossDeviceAdoption(t)
 		crashed := &crashFS{FS: xfs, remaining: n}
 		crashedStore, err := state.New(crashed, h, state.Options{HistoryLimit: 100})
 		must(t, err)
@@ -450,23 +452,61 @@ func TestCrossDeviceAdoptionMoveInterruptionConverges(t *testing.T) {
 			return execErr
 		})
 		if err == nil {
-			return
+			return false
 		}
-		store, err := state.New(xfs, h, state.Options{HistoryLimit: 100})
-		must(t, err)
-		must(t, store.WithLock(func(s *state.Session) error { return apply.Recover(xfs, s) }))
-		// If rollback restored skillPath, retrying the adoption move must succeed.
-		if _, statErr := h.Lstat(skillPath); statErr == nil {
-			must(t, store.WithLock(func(s *state.Session) error {
-				res, execErr := apply.Execute(xfs, s, p, options("link"))
-				if execErr != nil {
-					return execErr
-				}
-				assertCode(t, res, apply.OK)
-				return nil
-			}))
+		if m > 0 {
+			rec := &crashFS{FS: xfs, remaining: m}
+			recStore, recErr := state.New(rec, h, state.Options{HistoryLimit: 100})
+			must(t, recErr)
+			if err = recStore.WithLock(func(s *state.Session) error { return apply.Recover(rec, s) }); err == nil {
+				break
+			}
 		}
-		content(t, h, filepath.Join(backupPath, "SKILL.md"), "user skill\n")
+		finishAdoptionAfterRecovery(t, h, xfs, skillPath, backupPath, p)
 	}
-	t.Fatal("did not reach clean adoption boundary")
+	return true
+}
+
+func setupCrossDeviceAdoption(t *testing.T) (*fake.Host, crossDeviceFS, string, string, plan.Plan) {
+	t.Helper()
+	h := fake.New(fake.WithEnv(map[string]string{"HOME": "/home"}))
+	asideRoot := "/home/.agents/skills-before-kitbag"
+	xfs := crossDeviceFS{FS: h, outsideDir: asideRoot}
+	skillPath := "/home/instance/skill"
+	backupPath := asideRoot + "/instance/skill"
+	write(t, h, filepath.Join(skillPath, "SKILL.md"), "user skill\n")
+	write(t, h, filepath.Join(skillPath, "extra.txt"), "more data\n")
+	expected, err := plan.Inspect(xfs, skillPath)
+	must(t, err)
+	p := plan.Plan{
+		PlanSchema: plan.SchemaVersion,
+		Operations: []plan.Operation{{
+			Kind:           plan.Backup,
+			Path:           skillPath,
+			BackupPath:     backupPath,
+			Classification: plan.UnmanagedObstacle,
+			Expected:       &expected,
+		}},
+		Observations: []plan.Observation{{Path: skillPath, Classification: plan.UnmanagedObstacle}},
+	}
+	return h, xfs, skillPath, backupPath, p
+}
+
+func finishAdoptionAfterRecovery(t *testing.T, h *fake.Host, xfs crossDeviceFS, skillPath, backupPath string, p plan.Plan) {
+	t.Helper()
+	store, err := state.New(xfs, h, state.Options{HistoryLimit: 100})
+	must(t, err)
+	must(t, store.WithLock(func(s *state.Session) error { return apply.Recover(xfs, s) }))
+	if _, statErr := h.Lstat(skillPath); statErr == nil {
+		must(t, store.WithLock(func(s *state.Session) error {
+			res, execErr := apply.Execute(xfs, s, p, options("link"))
+			if execErr != nil {
+				return execErr
+			}
+			assertCode(t, res, apply.OK)
+			return nil
+		}))
+	}
+	content(t, h, filepath.Join(backupPath, "SKILL.md"), "user skill\n")
+	content(t, h, filepath.Join(backupPath, "extra.txt"), "more data\n")
 }

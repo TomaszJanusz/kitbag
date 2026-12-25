@@ -90,13 +90,16 @@ the destination and state directory live on different filesystems
 (`platform.ErrCrossDevice`), apply and recovery fall back to a hash-verified
 staged copy preserving permissions before atomically swapping and removing the
 source. After a plan finishes on non-empty state, apply prunes entries under
-`<state>/backups/` that are no longer referenced by retained history, original
-backups or a pending step; a prune failure is reported as a warning and never
-fails an already-committed apply, and pruning is skipped when state started
-empty (e.g. after `state.json` loss) so pre-existing recovery copies are not
-wiped on the first sync. User backups outside the state directory
-(`.before-kitbag.*` and `~/.agents/skills-before-kitbag/...`) are never
-automatically pruned.
+`<state>/backups/` whose step IDs are no longer referenced by retained history,
+original backups or a pending step (matching by step ID, and resolving recovery
+entries by step ID during `revert` and recovery, so moving or symlinking the
+state directory under a new path spelling keeps retained entries intact); a
+prune failure is reported as a warning and never fails an already-committed
+apply. Pruning is skipped on the first changing sync that starts from an empty
+state (deferring pruning by one changing sync after `state.json` loss so
+pre-existing recovery copies are not wiped immediately). User backups outside
+the state directory (`.before-kitbag.*` and `~/.agents/skills-before-kitbag/...`)
+are never automatically pruned.
 
 Stale removals of merged settings retain a sibling backup because merged
 settings can hold absorbed local keys that the repository cannot reproduce.

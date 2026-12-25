@@ -215,3 +215,38 @@ func TestResolvedDirectoryFollowsSymlinkedStateHome(t *testing.T) {
 		return session.Save(db)
 	})
 }
+
+func TestResolvedDirectoryResolvesDotDotAfterSymlink(t *testing.T) {
+	t.Parallel()
+	const testDirPerm = 0o700
+	h := fake.New(fake.WithEnv(map[string]string{
+		"HOME":           "/home/kit",
+		"XDG_STATE_HOME": "/home/kit/statelink",
+	}))
+	for _, dir := range []string{"/home/kit", "/mnt/vol/sub/dir", "/mnt/vol/sub/real-state"} {
+		if err := h.MkdirAll(dir, testDirPerm); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.Link("/mnt/vol/sub/dir", "/home/kit/hop"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Link("/home/kit/hop/../real-state", "/home/kit/statelink"); err != nil {
+		t.Fatal(err)
+	}
+	store, err := state.New(h, h, state.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	withLock(t, store, func(session *state.Session) error {
+		resolved, resErr := session.ResolvedDirectory()
+		if resErr != nil {
+			return resErr
+		}
+		want := "/mnt/vol/sub/real-state/kitbag"
+		if resolved != want {
+			t.Fatalf("resolved = %q; want %q", resolved, want)
+		}
+		return nil
+	})
+}

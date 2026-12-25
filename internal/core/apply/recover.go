@@ -22,19 +22,35 @@ func Recover(fsys platform.FS, session *state.Session) error {
 	if err != nil {
 		return err
 	}
-	s := db.Pending
+	s := *db.Pending
+	if len(stateDirs) > 0 {
+		s = resolvePendingRecovery(s, stateDirs[0])
+	}
 	current, err := plan.Inspect(fsys, s.Path)
 	if err != nil {
 		return err
 	}
-	if stepComplete(*s, current) {
-		return completeRecovery(fsys, session, &db, *s, stateDirs)
+	if stepComplete(s, current) {
+		return completeRecovery(fsys, session, &db, s, stateDirs)
 	}
-	if err = rollback(fsys, *s, current, stateDirs); err != nil {
+	if err = rollback(fsys, s, current, stateDirs); err != nil {
 		return err
 	}
 	db.Pending = nil
 	return session.Save(db)
+}
+
+// resolvePendingRecovery maps a recovery Backup/From path to the current
+// resolved recovery directory by step ID so recovery still works if the state
+// directory was moved or symlinked after Pending was written.
+func resolvePendingRecovery(s state.Step, resolvedStateDir string) state.Step {
+	if s.Action == "output" && s.Previous != nil && s.Backup != "" && filepath.Base(filepath.Dir(s.Backup)) == state.RecoveryDirectory {
+		s.Backup = recoveryPath(resolvedStateDir, filepath.Base(s.Backup))
+	}
+	if s.Action == "restore" && s.From != "" && filepath.Base(filepath.Dir(s.From)) == state.RecoveryDirectory {
+		s.From = recoveryPath(resolvedStateDir, filepath.Base(s.From))
+	}
+	return s
 }
 
 func sessionStateDirs(session *state.Session) ([]string, error) {
@@ -93,7 +109,10 @@ func rollback(fsys platform.FS, s state.Step, current state.Entry, stateDirs []s
 
 // cleanOrphanedBackup removes an orphaned cross-device copy when the original
 // destination never moved: either under state recovery storage, or an adoption
-// move copy in skills-before-kitbag whose hash still matches s.Before.
+// move copy in skills-before-kitbag whose hash still matches s.Before. The
+// adoption copy is atomically renamed to its staging sibling before deletion so
+// a second interruption during removal cannot leave a half-deleted directory at
+// s.Backup.
 func cleanOrphanedBackup(fsys platform.FS, s state.Step, stateDirs []string) error {
 	if s.Backup == "" {
 		return nil
@@ -101,12 +120,17 @@ func cleanOrphanedBackup(fsys platform.FS, s state.Step, stateDirs []string) err
 	if isRecoveryPath(s.Backup, stateDirs) {
 		return cleanStage(fsys, s.Backup)
 	}
-	if s.Action == "backup" && filepath.Dir(s.Backup) != filepath.Dir(s.Path) {
-		if check(fsys, s.Backup, s.Before) == nil {
-			return cleanStage(fsys, s.Backup)
-		}
+	if s.Action != "backup" || filepath.Dir(s.Backup) == filepath.Dir(s.Path) || check(fsys, s.Backup, s.Before) != nil {
+		return nil
 	}
-	return nil
+	staged := s.Backup + ".kitbag-stage"
+	if err := cleanStage(fsys, staged); err != nil {
+		return err
+	}
+	if err := fsys.Rename(s.Backup, staged); err != nil {
+		return err
+	}
+	return removeStage(fsys, staged)
 }
 
 // putBack restores the entry moved aside (backup or discard) to its destination.
