@@ -127,6 +127,9 @@ func TestCrossDeviceRecoveryBackupAndRestore(t *testing.T) {
 	if got := siblings(t, h, "/home/instance"); len(got) != 0 {
 		t.Fatalf("unexpected siblings after cross-device restore: %v", got)
 	}
+	if got := siblings(t, h, filepath.Join(dirs.State, state.RecoveryDirectory)); len(got) != 0 {
+		t.Fatalf("unexpected staging leftovers in recovery dir: %v", got)
+	}
 }
 
 func restoreCrossDevice(t *testing.T, fsys platform.FS, store *state.Store, db state.Database, path string) {
