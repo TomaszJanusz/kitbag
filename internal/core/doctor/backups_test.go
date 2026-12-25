@@ -62,7 +62,7 @@ func TestRootBackupsCleanAndDetected(t *testing.T) {
 	r := Report{Checks: s.backupChecks(t.Context())}
 	expects := make([]expect, 0, len(leftovers))
 	for _, p := range leftovers {
-		expects = append(expects, expect{rootBackupsID, p, "remove unreferenced .before-kitbag.* leftovers", Warn})
+		expects = append(expects, expect{rootBackupsID, p, "inspect unreferenced .before-kitbag.* leftovers", Warn})
 	}
 	assertChecks(t, r, []string{rootBackupsID}, expects, "CLAUDE.md.before-kitbag.")
 
@@ -128,13 +128,72 @@ func TestRootBackupsDistinguishesStateReferencedBackups(t *testing.T) {
 		{rootBackupsID, orphan, "unreferenced", Warn},
 	})
 
-	// When state is unavailable (locked), doctor warns cautiously without advising blind deletion.
+	// When state is locked, doctor advises waiting for the running sync/daemon.
 	must(t, s.Store.WithLock(func(*state.Session) error {
 		assertChecks(t, Report{Checks: s.backupChecks(t.Context())}, []string{rootBackupsID}, []expect{
-			{rootBackupsID, "state unavailable", "do not delete backups still needed", Warn},
-		})
+			{rootBackupsID, "state lock busy", "wait for the running sync or daemon", Warn},
+		}, "after repairing state")
 		return nil
 	}))
+}
+
+func TestRootBackupsWarnsOnHistoryReferencedManagedCopies(t *testing.T) {
+	t.Parallel()
+	s, host := subjectWith(t, nil, multiRootManifest)
+	for _, dir := range []string{"skills", "commands", "agents"} {
+		must(t, host.MkdirAll(filepath.Join(s.Repository, dir), probeDirPerm))
+	}
+	home := testHome()
+	skillPath := filepath.Join(home, ".config", "opencode", "skills", "a")
+	oldCopy := skillPath + ".before-kitbag.20260102T030405.000000000Z-0"
+	must(t, host.MkdirAll(oldCopy, probeDirPerm))
+	must(t, host.WriteAtomic(filepath.Join(oldCopy, "SKILL.md"), []byte("name: a\n"), probeFilePerm))
+
+	// Simulate KitBag 0.1.4 history referencing a previous managed copy inside a skill root.
+	const digestLen = 64
+	hash := "sha256:" + strings.Repeat("b", digestLen)
+	owned := state.Target{
+		Path:        skillPath,
+		Kind:        state.Copy,
+		SourcePath:  filepath.Join(s.Repository, "skills", "a"),
+		SourceHash:  hash,
+		WrittenHash: hash,
+		Owners:      []state.Owner{{Primitive: "skills", AgentInstance: "opencode:opencode/default"}},
+	}
+	must(t, s.Store.WithLock(func(session *state.Session) error {
+		return session.Save(state.Database{
+			SchemaVersion: state.CurrentVersion,
+			Targets:       []state.Target{owned},
+			History: []state.AppliedPlan{{
+				ID:        "20260102T030405.000000000Z-0",
+				AppliedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+				Changes: []state.Change{{
+					Path:     skillPath,
+					Previous: &state.Previous{Kind: state.Copy, WrittenHash: hash, BackupPath: oldCopy, Managed: &owned},
+				}},
+			}},
+		})
+	}))
+
+	// Must WARN even though history still references it (loadable duplicate in skill root).
+	assertChecks(t, Report{Checks: s.backupChecks(t.Context())}, []string{rootBackupsID}, []expect{
+		{rootBackupsID, oldCopy, "may contain local edits", Warn},
+	})
+}
+
+func TestRootBackupsUnreferencedHintNotesOwnFilesAfterStateLoss(t *testing.T) {
+	t.Parallel()
+	s, host := subjectWith(t, nil, multiRootManifest)
+	for _, dir := range []string{"skills", "commands", "agents"} {
+		must(t, host.MkdirAll(filepath.Join(s.Repository, dir), probeDirPerm))
+	}
+	cmdBackup := filepath.Join(testHome(), ".claude", "commands", "review.md.before-kitbag.20260102T030405.000000000Z-0")
+	must(t, host.MkdirAll(filepath.Dir(cmdBackup), probeDirPerm))
+	must(t, host.WriteAtomic(cmdBackup, []byte("my own command\n"), probeFilePerm))
+
+	assertChecks(t, Report{Checks: s.backupChecks(t.Context())}, []string{rootBackupsID}, []expect{
+		{rootBackupsID, cmdBackup, "may be your own files", Warn},
+	})
 }
 
 func saveReferencedBackupState(t *testing.T, s Service, cmdPath, originalBackup string) {
