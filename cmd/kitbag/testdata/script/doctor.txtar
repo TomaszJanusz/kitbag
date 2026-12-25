@@ -166,7 +166,7 @@ cp backups-seed/kitbag.toml $HOME/checkout/kitbag.toml
 agentdirs .config/opencode/skills/a.before-kitbag.20260102T030405.000000000Z-0
 cp plain $HOME/.config/opencode/skills/a.before-kitbag.20260102T030405.000000000Z-0/SKILL.md
 exec kitbag doctor
-stdout 'root-backups: found \.before-kitbag\.\* entries in managed roots .*/\.config/opencode/skills/a\.before-kitbag\.20260102T030405\.000000000Z-0; fix: inspect and remove stale \.before-kitbag\.\* entries'
+stdout 'root-backups: found unreferenced \.before-kitbag\.\* leftovers in managed roots .*/\.config/opencode/skills/a\.before-kitbag\.20260102T030405\.000000000Z-0; fix: inspect and remove unreferenced \.before-kitbag\.\* leftovers'
 exec kitbag doctor --json --report=$WORK/backups-report.json
 doctorschema stdout
 doctorschema backups-report.json
