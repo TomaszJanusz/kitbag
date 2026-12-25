@@ -164,7 +164,7 @@ func addRecoveryNames(keep map[string]bool, changes []state.Change) {
 }
 
 func addRecoveryPathName(keep map[string]bool, path string) {
-	if path != "" && filepath.Base(filepath.Dir(path)) == state.RecoveryDirectory {
+	if state.IsRecoveryBackup(path) {
 		keep[filepath.Base(path)] = true
 	}
 }

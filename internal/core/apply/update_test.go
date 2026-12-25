@@ -510,3 +510,40 @@ func finishAdoptionAfterRecovery(t *testing.T, h *fake.Host, xfs crossDeviceFS, 
 	content(t, h, filepath.Join(backupPath, "SKILL.md"), "user skill\n")
 	content(t, h, filepath.Join(backupPath, "extra.txt"), "more data\n")
 }
+
+func TestRecoverPendingAfterStateDirMoved(t *testing.T) {
+	t.Parallel()
+	const dirPerm = 0o700
+	h := fake.New(fake.WithEnv(map[string]string{
+		"HOME":           "/home",
+		"XDG_STATE_HOME": "/home/statelink",
+	}))
+	must(t, h.MkdirAll("/home/real1", dirPerm))
+	must(t, h.Link("/home/real1", "/home/statelink"))
+	store, err := state.New(h, h, state.Options{HistoryLimit: 100})
+	must(t, err)
+
+	d := declaration("AGENTS.md")
+	d.Kind, d.SourcePath, d.Content = target.Generated, "", []byte("v1\n")
+	assertCode(t, run(t, h, store, request(d), options("link")), apply.OK)
+
+	// Interrupt v2 update right after moving v1 into real1/kitbag/backups/<id>.
+	d.Content = []byte("v2\n")
+	const stopAfterMoveAside = 5
+	crashed := &crashFS{FS: h, remaining: stopAfterMoveAside}
+	crashedStore, err := state.New(crashed, h, state.Options{HistoryLimit: 100})
+	must(t, err)
+	if _, err = apply.Run(crashed, crashedStore, request(d), options("link")); err == nil {
+		t.Fatal("expected interruption before step completion")
+	}
+
+	// Move real1 -> real2 and repoint statelink while Pending points at real1.
+	must(t, h.Rename("/home/real1", "/home/real2"))
+	must(t, h.Link("/home/real2", "/home/statelink"))
+
+	assertCode(t, run(t, h, store, request(d), options("link")), apply.OK)
+	content(t, h, d.Path, "v2\n")
+	if got := siblings(t, h, "/home/instance"); len(got) != 0 {
+		t.Fatalf("unexpected siblings after state-move recovery: %v", got)
+	}
+}

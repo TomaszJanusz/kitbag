@@ -44,10 +44,10 @@ func Recover(fsys platform.FS, session *state.Session) error {
 // resolved recovery directory by step ID so recovery still works if the state
 // directory was moved or symlinked after Pending was written.
 func resolvePendingRecovery(s state.Step, resolvedStateDir string) state.Step {
-	if s.Action == "output" && s.Previous != nil && s.Backup != "" && filepath.Base(filepath.Dir(s.Backup)) == state.RecoveryDirectory {
+	if s.Action == "output" && s.Previous != nil && state.IsRecoveryBackup(s.Backup) {
 		s.Backup = recoveryPath(resolvedStateDir, filepath.Base(s.Backup))
 	}
-	if s.Action == "restore" && s.From != "" && filepath.Base(filepath.Dir(s.From)) == state.RecoveryDirectory {
+	if s.Action == "restore" && state.IsRecoveryBackup(s.From) {
 		s.From = recoveryPath(resolvedStateDir, filepath.Base(s.From))
 	}
 	return s

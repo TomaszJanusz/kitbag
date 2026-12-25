@@ -64,12 +64,39 @@ exec kitbag revert --to 2
 grep 'Rules v1' $HOME/.codex/AGENTS.md
 cmp $HOME/.config/opencode/skills/a/SKILL.md seed/skills/a/SKILL.md
 
+# Reverting through an adoption record after moving state behind a symlink must
+# still resolve recovery backups by step ID (even though withoutOwner clears
+# Managed on the adopted previous entry).
+exec kitbag unmanage
+! stderr .
+mkdir $HOME/.config/opencode/skills/a
+cp seed/skills/a/SKILL.md $HOME/.config/opencode/skills/a/SKILL.md
+cp seed/skills/a/SKILL.md $HOME/checkout/skills/a/SKILL.md
+cp seed/global/AGENTS.md $HOME/checkout/global/AGENTS.md
+exec kitbag adopt
+! stderr .
+cp skill-v2.md $HOME/checkout/skills/a/SKILL.md
+exec kitbag sync --no-pull
+! stderr .
+cmp $HOME/.config/opencode/skills/a/SKILL.md skill-v2.md
+exec mv $HOME/moved-state $HOME/moved-state-2
+rm $HOME/statelink
+exec ln -s $HOME/moved-state-2 $HOME/statelink
+exec kitbag revert --to 2 --dry-run
+! stdout 'missing or changed'
+stdout '^\+ restore .*/\.config/opencode/skills/a.*/moved-state-2/kitbag/backups/'
+exec kitbag revert --to 2
+! stderr .
+cmp $HOME/.config/opencode/skills/a/SKILL.md seed/skills/a/SKILL.md
+
 -- machine.toml --
 schema = 1
 [repo]
 url = "local-config"
 path = "~/checkout"
 branch = "main"
+[migration]
+legacy_roots = ["~/checkout"]
 -- seed/kitbag.toml --
 schema = 1
 [instructions]

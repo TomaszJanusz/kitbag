@@ -254,7 +254,7 @@ func restoreBackup(fsys platform.FS, op plan.Operation, previous *state.Previous
 }
 
 func resolveBackupPath(previous *state.Previous, recoveryDir string) string {
-	if previous.Managed != nil && recoveryDir != "" && filepath.Base(filepath.Dir(previous.BackupPath)) == state.RecoveryDirectory {
+	if recoveryDir != "" && state.IsRecoveryBackup(previous.BackupPath) {
 		return filepath.Join(recoveryDir, filepath.Base(previous.BackupPath))
 	}
 	return previous.BackupPath

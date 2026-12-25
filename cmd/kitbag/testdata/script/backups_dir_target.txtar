@@ -1,0 +1,59 @@
+# A managed target whose own parent directory is named "backups" (e.g.
+# ~/backups/notes.md) must not have its sibling .before-kitbag.* backup
+# mistaken for an internal <state>/backups/<step ID> recovery entry on revert.
+env KITBAG_CONFIG=$WORK/machine.toml
+env KITBAG_HOST=test
+gitremote $WORK/config.git seed
+exec git clone --quiet $WORK/config.git $HOME/checkout
+mkdir $HOME/backups
+cp user-notes.md $HOME/backups/notes.md
+
+# First adoption backs up ~/backups/notes.md to ~/backups/notes.md.before-kitbag.<id>.
+exec kitbag sync --no-pull
+! stderr .
+content $HOME/backups/notes.md 'Notes v1.'
+exec sh -c 'ls -A "$HOME"/backups'
+stdout 'notes\.md\.before-kitbag\.'
+
+# Revert must read ~/backups/notes.md.before-kitbag.<id>, never <state>/backups/...
+exec kitbag revert --dry-run
+! stdout 'missing or changed'
+! stdout '\.local/state/kitbag/backups/notes\.md\.before-kitbag\.'
+stdout '^\+ restore .*/backups/notes\.md.*backups/notes\.md\.before-kitbag\.'
+
+exec kitbag revert
+! stderr .
+content $HOME/backups/notes.md 'User original.'
+
+# Updating an owned file inside ~/backups/ stores its previous owned version in
+# <state>/backups/<step ID> (not beside ~/backups/notes.md), and revert restores it.
+exec kitbag sync --no-pull
+! stderr .
+cp notes-v2.md $HOME/checkout/notes.md
+exec kitbag sync --no-pull
+! stderr .
+content $HOME/backups/notes.md 'Notes v2.'
+exec sh -c 'ls -A "$HOME"/backups | grep before-kitbag | wc -l | tr -d " "'
+stdout '^1$'
+
+exec kitbag revert
+! stderr .
+content $HOME/backups/notes.md 'Notes v1.'
+
+-- machine.toml --
+schema = 1
+[repo]
+url = "local-config"
+path = "~/checkout"
+-- seed/kitbag.toml --
+schema = 1
+[[files]]
+src = "notes.md"
+dest = "~/backups/notes.md"
+mode = "copy"
+-- seed/notes.md --
+Notes v1.
+-- user-notes.md --
+User original.
+-- notes-v2.md --
+Notes v2.

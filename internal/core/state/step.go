@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // AsideDirectory names the directory that holds real skill directories moved
@@ -14,6 +15,37 @@ const AsideDirectory = "skills-before-kitbag"
 // holds previous versions of replaced owned outputs for kitbag revert, outside
 // every agent root.
 const RecoveryDirectory = "backups"
+
+// recoveryTimeLayout matches apply.BackupTimeLayout: UTC, nanosecond precision.
+const recoveryTimeLayout = "20060102T150405.000000000Z"
+
+// IsRecoveryBackup reports whether path has the shape of an internal state
+// recovery entry: <...>/backups/<UTC time>-<seq>. Sibling backups
+// (<name>.before-kitbag.<id>) and adoption moves
+// (~/.agents/skills-before-kitbag/...) never match, even when a managed target
+// lives inside a user directory named "backups".
+func IsRecoveryBackup(path string) bool {
+	if path == "" || filepath.Base(filepath.Dir(path)) != RecoveryDirectory {
+		return false
+	}
+	return isRecoveryStepID(filepath.Base(path))
+}
+
+func isRecoveryStepID(name string) bool {
+	ts, seq, ok := strings.Cut(name, "-")
+	if !ok || seq == "" || len(ts) != len(recoveryTimeLayout) {
+		return false
+	}
+	if _, err := time.Parse(recoveryTimeLayout, ts); err != nil {
+		return false
+	}
+	for i := range len(seq) {
+		if seq[i] < '0' || seq[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
 
 func validateStep(s *Step, stateDirs []string) error {
 	if s == nil {
@@ -136,14 +168,18 @@ func aside(s *Step) bool {
 }
 
 // recoveryBackup permits only an owned output replacement backup stored
-// directly under KitBag's state recovery directory (logical or symlink-resolved).
+// directly under a recovery directory with base name matching s.ID (matching
+// the current state dir or a moved state dir via the timestamped step-ID shape).
 func recoveryBackup(s *Step, stateDirs []string) bool {
 	if s.Action != "output" || s.Previous == nil {
 		return false
 	}
 	base := filepath.Base(s.Backup)
-	if base == "" || strings.HasPrefix(base, ".") {
+	if base == "" || base != s.ID || strings.HasPrefix(base, ".") {
 		return false
+	}
+	if IsRecoveryBackup(s.Backup) {
+		return true
 	}
 	dir := filepath.Dir(s.Backup)
 	for _, stateDir := range stateDirs {

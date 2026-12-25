@@ -250,3 +250,23 @@ func TestResolvedDirectoryResolvesDotDotAfterSymlink(t *testing.T) {
 		return nil
 	})
 }
+
+func TestIsRecoveryBackupShape(t *testing.T) {
+	t.Parallel()
+	cases := map[string]bool{
+		"/home/kit/.local/state/kitbag/backups/20260102T030405.000000000Z-0":               true,
+		"/moved/state/kitbag/backups/20261225T134341.763727000Z-12":                        true,
+		"/home/kit/backups/notes.md.before-kitbag.20260102T030405.000000000Z-0":            false,
+		"/home/kit/.agents/skills-before-kitbag/backups/a":                                 false,
+		"/home/kit/.local/state/kitbag/backups/.20260102T030405.000000000Z-0.kitbag-stage": false,
+		"/home/kit/.local/state/kitbag/backups/20260102T030405.000000000Z-":                false,
+		"/home/kit/.local/state/kitbag/backups/20260102T030405.000000000Z-x":               false,
+		"/home/kit/.local/state/kitbag/other/20260102T030405.000000000Z-0":                 false,
+		"": false,
+	}
+	for path, want := range cases {
+		if got := state.IsRecoveryBackup(path); got != want {
+			t.Errorf("IsRecoveryBackup(%q) = %v; want %v", path, got, want)
+		}
+	}
+}
