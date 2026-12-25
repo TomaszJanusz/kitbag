@@ -77,7 +77,7 @@ func TestRegistryOrder(t *testing.T) {
 		"tool-version", "host", "manifest-schema", "instance-codex/default",
 		"git-backend", "remote", "commit-identity", "commit-signing",
 		"ssh-agent", "agent-claude", "agent-codex",
-		"state-lock", "state-health", "materialization-mode", "copy", "link", "service",
+		"state-lock", "state-health", "materialization-mode", "copy", "link", "root-backups", "service",
 		"legacy-links", "legacy-markers", "legacy-settings-markers", "legacy-units",
 	}, nil)
 	if r.DoctorSchema != 1 {
