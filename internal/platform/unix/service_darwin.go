@@ -15,10 +15,6 @@ import (
 	"github.com/TomaszJanusz/kitbag/internal/platform/internal/check"
 )
 
-type servicePlatform struct {
-	sleep func(context.Context, time.Duration) error
-}
-
 const (
 	missingService     = 113
 	noSuchProcess      = 3
@@ -91,7 +87,7 @@ func (h *Host) waitLaunchdUnloaded(ctx context.Context, target string) error {
 		if !loaded {
 			return nil
 		}
-		if err := h.waitSleep(bounded, delay); err != nil {
+		if err := sleepContext(bounded, delay); err != nil {
 			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 				return fmt.Errorf("launchctl bootout %s: service still loaded after %s", target, launchdStopTimeout)
 			}
@@ -133,13 +129,6 @@ func (h *Host) launchdStart(ctx context.Context, target string) error {
 		return fmt.Errorf("launchd job %s is not loaded after bootstrap", platform.ServiceLabel)
 	}
 	return nil
-}
-
-func (h *Host) waitSleep(ctx context.Context, d time.Duration) error {
-	if h.sleep != nil {
-		return h.sleep(ctx, d)
-	}
-	return sleepContext(ctx, d)
 }
 
 func sleepContext(ctx context.Context, d time.Duration) error {

@@ -127,8 +127,6 @@ func (h *Host) ServiceLinger(ctx context.Context) (bool, error) {
 
 const serviceProgram = "systemctl"
 
-type servicePlatform struct{}
-
 func property(data, name string) string {
 	for line := range strings.SplitSeq(data, "\n") {
 		if value, ok := strings.CutPrefix(strings.TrimSpace(line), name+"="); ok {
