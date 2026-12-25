@@ -17,9 +17,9 @@ import (
 // BackupTimeLayout is UTC, nanosecond precision, filename-safe on every OS.
 const BackupTimeLayout = "20060102T150405.000000000Z"
 
-func prepareStep(fsys platform.FS, db *state.Database, op plan.Operation, options Options, group string) (*state.Step, error) {
+func prepareStep(fsys platform.FS, db *state.Database, op plan.Operation, options Options, group, stateDir string) (*state.Step, error) {
 	at := options.Now().UTC()
-	id, err := unusedID(fsys, db, op.Path, at)
+	id, err := unusedID(fsys, db, op.Path, stateDir, at)
 	if err != nil {
 		return nil, err
 	}
@@ -34,14 +34,22 @@ func prepareStep(fsys platform.FS, db *state.Database, op plan.Operation, option
 	if s.Before.Kind == "" {
 		return s, nil
 	}
-	return s, setAside(s, op)
+	if err = setAside(s, op, stateDir); err != nil {
+		return nil, err
+	}
+	if s.Backup != "" {
+		if err = check(fsys, s.Backup, state.Entry{}); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
 }
 
-// setAside chooses where the old entry goes: a journaled backup, the explicit
-// adoption directory, or (for unchanged owned output in undo plans, reproducible
-// stale removals, and reproducible replaced entries) a reserved sibling that is
-// deleted once the step completes.
-func setAside(s *state.Step, op plan.Operation) error {
+// setAside chooses where the old entry goes: a journaled sibling backup (for
+// unmanaged or drifted content), the explicit adoption directory, KitBag's
+// state recovery directory (for replaced owned files/trees, keeping agent roots
+// free of backups), or a reserved discard sibling deleted once the step finishes.
+func setAside(s *state.Step, op plan.Operation, stateDir string) error {
 	switch {
 	case isAdoptionBackup(op):
 		s.Backup = op.BackupPath // explicit adoption move: validated by state
@@ -54,10 +62,19 @@ func setAside(s *state.Step, op plan.Operation) error {
 		return setRemoveAside(s, op)
 	case reproducible(*s, op):
 		s.Discard = discardPath(*s)
+	case ownedReplacement(*s):
+		s.Backup = recoveryPath(stateDir, s.ID)
 	default:
 		s.Backup = op.Path + ".before-kitbag." + s.ID
 	}
 	return nil
+}
+
+// ownedReplacement reports whether output replaces an owned file or directory.
+// Its prior version is moved to state recovery storage outside every agent root
+// so kitbag revert can restore it without leaving backups beside live entries.
+func ownedReplacement(s state.Step) bool {
+	return s.Action == "output" && s.Previous != nil && ownedKindMatch(s) && s.Before.Kind != "link"
 }
 
 func isAdoptionBackup(op plan.Operation) bool {
@@ -133,25 +150,37 @@ func prepareAction(s *state.Step, op plan.Operation, options Options) error {
 	return nil
 }
 
-func unusedID(fsys platform.FS, db *state.Database, path string, at time.Time) (string, error) {
+func unusedID(fsys platform.FS, db *state.Database, path, stateDir string, at time.Time) (string, error) {
 	for sequence := 0; ; sequence++ {
 		id := fmt.Sprintf("%s-%d", at.Format(BackupTimeLayout), sequence)
 		if slices.ContainsFunc(db.History, func(p state.AppliedPlan) bool { return p.ID == id }) {
 			continue
 		}
-		available := true
-		for _, suffix := range []string{".before-kitbag.", ".kitbag-stage."} {
-			_, err := fsys.Lstat(path + suffix + id)
-			if err == nil {
-				available = false
-			} else if !errors.Is(err, fs.ErrNotExist) {
-				return "", err
-			}
+		candidates := []string{path + ".before-kitbag." + id, path + ".kitbag-stage." + id}
+		if stateDir != "" {
+			candidates = append(candidates, recoveryPath(stateDir, id))
+		}
+		available, err := allAbsent(fsys, candidates)
+		if err != nil {
+			return "", err
 		}
 		if available {
 			return id, nil
 		}
 	}
+}
+
+func allAbsent(fsys platform.FS, paths []string) (bool, error) {
+	for _, candidate := range paths {
+		_, err := fsys.Lstat(candidate)
+		if err == nil {
+			return false, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 func desiredTarget(d plan.Desired, kind state.Kind) state.Target {

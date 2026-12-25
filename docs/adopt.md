@@ -160,8 +160,10 @@ plan; `--list` numbers them newest first. Reverting `n` plans returns every
 destination they changed to its entry before the oldest of them:
 
 - **previous targets** are the journaled `previous` entries: absence, the exact
-  link text, or a file/tree in its backup (hash rechecked), plus the previous
-  ownership (`previous.managed`, or unmanaged);
+  link text, or a file/tree in its backup (either an original `.before-kitbag.*`
+  / adoption backup, or an internal `<state>/backups/<step ID>` recovery copy
+  from an owned update; hash rechecked), plus the previous ownership
+  (`previous.managed`, or unmanaged);
 - the destination must still match state (KitBag's own output, or absence);
   otherwise it is a conflict, unless `--force` moves it aside to a backup;
 - an entry already holding the target needs only its ownership;

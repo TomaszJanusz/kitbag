@@ -75,12 +75,16 @@ exec kitbag status --json
 stdout '"in sync": 8'
 
 # A later source change rewrites the legacy file with KitBag's marker, once
-# and visibly, keeping the adopted bytes in a backup.
+# and visibly, keeping the adopted bytes in state recovery storage outside the
+# agent root.
 cp new-global.md $HOME/checkout/global/AGENTS.md
 exec kitbag sync --no-pull
 stdout '^write .*/\.codex/AGENTS\.md$'
 grep 'Managed by kitbag' $HOME/.codex/AGENTS.md
-exec sh -c 'grep -l "Managed by agent-config-sync" "$HOME"/.codex/AGENTS.md.before-kitbag.*'
+exec sh -c 'ls -A "$HOME"/.codex'
+stdout '^AGENTS\.md$'
+! stdout 'before-kitbag|kitbag-stage'
+exec sh -c 'grep -l "Managed by agent-config-sync" "$HOME"/.local/state/kitbag/backups/*'
 grep 'Managed by agent-config-sync' $HOME/.claude/CLAUDE.md
 exec kitbag sync --no-pull
 nooutput

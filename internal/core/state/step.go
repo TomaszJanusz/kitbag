@@ -4,14 +4,50 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // AsideDirectory names the directory that holds real skill directories moved
-// out of the way by an explicit adoption. It is the only backup location that
-// is not a reserved sibling of its destination.
+// out of the way by an explicit adoption.
 const AsideDirectory = "skills-before-kitbag"
 
-func validateStep(s *Step) error {
+// RecoveryDirectory names the subdirectory under KitBag's state directory that
+// holds previous versions of replaced owned outputs for kitbag revert, outside
+// every agent root.
+const RecoveryDirectory = "backups"
+
+// recoveryTimeLayout matches apply.BackupTimeLayout: UTC, nanosecond precision.
+const recoveryTimeLayout = "20060102T150405.000000000Z"
+
+// IsRecoveryBackup reports whether path has the shape of an internal state
+// recovery entry: <...>/backups/<UTC time>-<seq>. Sibling backups
+// (<name>.before-kitbag.<id>) and adoption moves
+// (~/.agents/skills-before-kitbag/...) never match, even when a managed target
+// lives inside a user directory named "backups".
+func IsRecoveryBackup(path string) bool {
+	if path == "" || filepath.Base(filepath.Dir(path)) != RecoveryDirectory {
+		return false
+	}
+	return isRecoveryStepID(filepath.Base(path))
+}
+
+func isRecoveryStepID(name string) bool {
+	ts, seq, ok := strings.Cut(name, "-")
+	if !ok || seq == "" || len(ts) != len(recoveryTimeLayout) {
+		return false
+	}
+	if _, err := time.Parse(recoveryTimeLayout, ts); err != nil {
+		return false
+	}
+	for i := range len(seq) {
+		if seq[i] < '0' || seq[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func validateStep(s *Step, stateDirs []string) error {
 	if s == nil {
 		return nil
 	}
@@ -27,7 +63,7 @@ func validateStep(s *Step) error {
 	if err := validateEntry(s.Before); err != nil {
 		return err
 	}
-	if err := validateStepPaths(s); err != nil {
+	if err := validateStepPaths(s, stateDirs); err != nil {
 		return err
 	}
 	return validateStepTargets(s)
@@ -95,16 +131,10 @@ func validateStepTargets(s *Step) error {
 	return nil
 }
 
-func validateStepPaths(s *Step) error {
+func validateStepPaths(s *Step, stateDirs []string) error {
 	for _, item := range []struct{ path, prefix string }{{s.Stage, s.Path + ".kitbag-stage."}, {s.Discard, s.Path + ".kitbag-stage."}, {s.Backup, s.Path + ".before-kitbag."}} {
-		if item.path == "" {
-			continue
-		}
-		if err := validPath(item.path); err != nil {
+		if err := validateStepPath(s, item.path, item.prefix, stateDirs); err != nil {
 			return err
-		}
-		if !reservedSibling(item.path, s.Path, item.prefix) && (item.path != s.Backup || !aside(s)) {
-			return invalid("pending path must be a reserved sibling")
 		}
 	}
 	if s.Stage != "" && s.Stage == s.Discard {
@@ -116,9 +146,48 @@ func validateStepPaths(s *Step) error {
 	return nil
 }
 
+func validateStepPath(s *Step, path, prefix string, stateDirs []string) error {
+	if path == "" {
+		return nil
+	}
+	if err := validPath(path); err != nil {
+		return err
+	}
+	if reservedSibling(path, s.Path, prefix) {
+		return nil
+	}
+	if path == s.Backup && (aside(s) || recoveryBackup(s, stateDirs)) {
+		return nil
+	}
+	return invalid("pending path must be a reserved sibling")
+}
+
 // aside permits only an explicit backup into the adoption directory.
 func aside(s *Step) bool {
 	return s.Action == "backup" && slices.Contains(strings.Split(filepath.ToSlash(filepath.Dir(s.Backup)), "/"), AsideDirectory)
+}
+
+// recoveryBackup permits only an owned output replacement backup stored
+// directly under a recovery directory with base name matching s.ID (matching
+// the current state dir or a moved state dir via the timestamped step-ID shape).
+func recoveryBackup(s *Step, stateDirs []string) bool {
+	if s.Action != "output" || s.Previous == nil {
+		return false
+	}
+	base := filepath.Base(s.Backup)
+	if base == "" || base != s.ID || strings.HasPrefix(base, ".") {
+		return false
+	}
+	if IsRecoveryBackup(s.Backup) {
+		return true
+	}
+	dir := filepath.Dir(s.Backup)
+	for _, stateDir := range stateDirs {
+		if stateDir != "" && dir == filepath.Join(stateDir, RecoveryDirectory) {
+			return true
+		}
+	}
+	return false
 }
 
 func reservedSibling(path, destination, prefix string) bool {

@@ -1,0 +1,174 @@
+# Updating managed skills (link or copy) and generated instructions must not
+# leave .before-kitbag.* siblings in agent roots, while revert still restores
+# the previous version and first-adoption/force backups still stay beside files.
+env KITBAG_CONFIG=$WORK/machine.toml
+env KITBAG_HOST=test
+env CLAUDE_CONFIG_DIR=
+env XDG_CONFIG_HOME=
+gitremote $WORK/config.git seed
+exec git clone --quiet $WORK/config.git $HOME/checkout
+agentdirs .claude .codex .config/opencode .gemini .gemini/config
+
+# First-adoption backup of a user's own file must still be created once.
+cp user-claude.md $HOME/.claude/CLAUDE.md
+
+exec kitbag sync
+! stderr .
+linktarget $HOME/.claude/skills/a $HOME/checkout/skills/a
+! linktarget $HOME/.config/opencode/skills/a
+cmp $HOME/.config/opencode/skills/a/SKILL.md seed/skills/a/SKILL.md
+! linktarget $HOME/.gemini/config/skills/a
+cmp $HOME/.gemini/config/skills/a/SKILL.md seed/skills/a/SKILL.md
+grep 'Rules v1' $HOME/.codex/AGENTS.md
+grep 'Rules v1' $HOME/.config/opencode/AGENTS.md
+grep 'Rules v1' $HOME/.gemini/GEMINI.md
+exec sh -c 'cat "$HOME"/.claude/CLAUDE.md.before-kitbag.*'
+cmp stdout user-claude.md
+
+# Update skills/a/SKILL.md and global/AGENTS.md upstream twice and sync each time.
+exec git clone --quiet $WORK/config.git $WORK/upstream
+cp skill-v2.md $WORK/upstream/skills/a/SKILL.md
+cp rules-v2.md $WORK/upstream/global/AGENTS.md
+exec git -C $WORK/upstream add --all
+exec git -C $WORK/upstream commit --quiet -m 'Update to v2'
+exec git -C $WORK/upstream push --quiet
+
+exec kitbag sync
+! stderr .
+cmp $HOME/.config/opencode/skills/a/SKILL.md skill-v2.md
+cmp $HOME/.gemini/config/skills/a/SKILL.md skill-v2.md
+grep 'Rules v2' $HOME/.codex/AGENTS.md
+grep 'Rules v2' $HOME/.config/opencode/AGENTS.md
+grep 'Rules v2' $HOME/.gemini/GEMINI.md
+
+cp skill-v3.md $WORK/upstream/skills/a/SKILL.md
+cp rules-v3.md $WORK/upstream/global/AGENTS.md
+exec git -C $WORK/upstream add --all
+exec git -C $WORK/upstream commit --quiet -m 'Update to v3'
+exec git -C $WORK/upstream push --quiet
+
+exec kitbag sync
+! stderr .
+cmp $HOME/.config/opencode/skills/a/SKILL.md skill-v3.md
+cmp $HOME/.gemini/config/skills/a/SKILL.md skill-v3.md
+grep 'Rules v3' $HOME/.codex/AGENTS.md
+grep 'Rules v3' $HOME/.config/opencode/AGENTS.md
+grep 'Rules v3' $HOME/.gemini/GEMINI.md
+
+# No .before-kitbag.* or .kitbag-stage.* siblings in skill or instruction roots
+# (except the single first-adoption CLAUDE.md backup).
+exec sh -c 'ls -A "$HOME"/.claude/skills'
+stdout '^a$'
+! stdout 'before-kitbag|kitbag-stage'
+exec sh -c 'ls -A "$HOME"/.config/opencode/skills'
+stdout '^a$'
+! stdout 'before-kitbag|kitbag-stage'
+exec sh -c 'ls -A "$HOME"/.gemini/config/skills'
+stdout '^a$'
+! stdout 'before-kitbag|kitbag-stage'
+exec sh -c 'ls -A "$HOME"/.codex "$HOME"/.config/opencode "$HOME"/.gemini'
+! stdout 'before-kitbag|kitbag-stage'
+exec sh -c 'ls -A "$HOME"/.claude | grep before-kitbag | wc -l | tr -d " "'
+stdout '^1$'
+
+# Revert restores the v2 copy-mode skills and generated instructions from state
+# recovery storage, still leaving no backup siblings in agent roots.
+exec kitbag revert
+! stderr .
+cmp $HOME/.config/opencode/skills/a/SKILL.md skill-v2.md
+cmp $HOME/.gemini/config/skills/a/SKILL.md skill-v2.md
+grep 'Rules v2' $HOME/.codex/AGENTS.md
+grep 'Rules v2' $HOME/.config/opencode/AGENTS.md
+grep 'Rules v2' $HOME/.gemini/GEMINI.md
+exec sh -c 'ls -A "$HOME"/.config/opencode/skills "$HOME"/.gemini/config/skills "$HOME"/.codex "$HOME"/.config/opencode "$HOME"/.gemini'
+! stdout 'before-kitbag|kitbag-stage'
+
+# Re-syncing converges cleanly and repeats silently.
+exec kitbag sync
+! stderr .
+cmp $HOME/.config/opencode/skills/a/SKILL.md skill-v3.md
+exec kitbag sync
+nooutput
+
+# Locally drifted copy-mode skill is protected (never overwritten or backed up
+# as a loadable sibling); a drifted copied file with Backup: Once still warns
+# and keeps a one-time sibling backup on --force.
+cp local-edit.md $HOME/.config/opencode/skills/a/SKILL.md
+cp local-tool.json $HOME/.tool.json
+execstatus 1 kitbag sync
+stderr 'opencode/skills/a: managed destination has local changes'
+stderr '\.tool\.json: managed destination has local changes'
+cmp $HOME/.config/opencode/skills/a/SKILL.md local-edit.md
+cmp $HOME/.tool.json local-tool.json
+execstatus 3 kitbag sync --force
+stderr 'opencode/skills/a: unmanaged destination requires backup or adoption'
+cmp $HOME/.config/opencode/skills/a/SKILL.md local-edit.md
+cmp $HOME/.tool.json seed/tool.json
+exec sh -c 'cat "$HOME"/.tool.json.before-kitbag.*'
+cmp stdout local-tool.json
+exec sh -c 'ls -A "$HOME"/.config/opencode/skills'
+stdout '^a$'
+! stdout 'before-kitbag|kitbag-stage'
+
+-- machine.toml --
+schema = 1
+[repo]
+url = "local-config"
+path = "~/checkout"
+branch = "main"
+-- seed/kitbag.toml --
+schema = 1
+[instructions]
+source = "global/AGENTS.md"
+[skills]
+dirs = ["skills"]
+[[files]]
+src = "tool.json"
+dest = "~/.tool.json"
+mode = "copy"
+[targets.claude]
+agent = "claude"
+[targets.codex]
+agent = "codex"
+[targets.gemini]
+agent = "gemini"
+[targets.opencode]
+agent = "opencode"
+[targets.agy]
+agent = "generic"
+mode = "copy"
+[targets.agy.instances.main]
+dir = "~/.gemini/config"
+roots = { skills = "~/.gemini/config/skills" }
+-- seed/global/AGENTS.md --
+Rules v1.
+-- seed/skills/a/SKILL.md --
+---
+name: a
+---
+Skill A v1.
+-- seed/tool.json --
+{"tool": "v1"}
+-- local-tool.json --
+{"tool": "local edit"}
+-- skill-v2.md --
+---
+name: a
+---
+Skill A v2.
+-- skill-v3.md --
+---
+name: a
+---
+Skill A v3.
+-- rules-v2.md --
+Rules v2.
+-- rules-v3.md --
+Rules v3.
+-- user-claude.md --
+My original CLAUDE.md.
+-- local-edit.md --
+---
+name: a
+---
+Local drift edit.
