@@ -76,22 +76,32 @@ backup, even after state/history loss. Matching is case-insensitive. Backups are
 renamed, never overwritten. Recovery storage may not overlap managed targets. Apply rejects destinations
 overlapping the state directory or its ancestors, protecting state and its lock.
 
-Owned file/tree replacements and removals also retain the prior entry in a
-uniquely named backup for the state journal. Unmanage and revert plans instead
-*discard* unchanged owned output: it moves to a reserved `.kitbag-stage.<step ID>`
-sibling that is deleted once the step completes, so no backup sibling blocks a
-later one-time backup. Output replacing a link discards the link the same way,
-owned or legacy: the journal keeps its exact text, which is all revert needs, and
-a backup sibling of a skill link would be one more skill that agents load. Output
-replacing agent-config-sync's rendering (`Operation.Replaces`) discards it too,
-journaled as previously owned output that the repository reproduces; revert of
-that step therefore reports it as discarded instead of restoring the old marker. A forced revert moves a changed destination to a backup. No backup is automatically pruned when history
-rotates. Existing permissions are retained by rename. New directories and files
-use 0700/0600; copies also retain source executable bits. Generated and merged
-content is always a regular file: it keeps the permission bits of the regular
-file it replaces (also when that file was just backed up), and is private (0600)
-when it is new or replaces a link. Directory copies are staged as complete trees;
-source links/special files and changing source content are refused.
+Owned file/tree replacements and stale removals of merged settings retain the
+prior entry in a uniquely named backup for the state journal (merged settings
+can hold absorbed local keys that the repository cannot reproduce). Stale
+removals of unchanged owned links, copied files/trees and generated files, as
+well as unmanage and revert plans, instead *discard* unchanged owned output: it
+moves to a reserved `.kitbag-stage.<step ID>` sibling that is deleted once the
+step completes, so no dangling link, loadable skill copy or stale backup sibling
+remains in an agent directory or blocks a later one-time backup. Removed links
+keep their exact text in the journal, so `kitbag revert` can still recreate
+them; discarded copied and generated outputs are journaled with their prior
+ownership and no backup path, so `kitbag revert` skips them with a hint to sync
+(after restoring the source in Git or the manifest if it was removed). Output
+replacing a link discards the link the same way, owned or legacy: the journal
+keeps its exact text, which is all revert needs, and a backup sibling of a skill
+link would be one more skill that agents load. Output replacing
+agent-config-sync's rendering (`Operation.Replaces`) discards it too, journaled
+as previously owned output that the repository reproduces; revert of that step
+therefore reports it as discarded instead of restoring the old marker. A forced
+revert moves a changed destination to a backup. No backup is automatically
+pruned when history rotates. Existing permissions are retained by rename. New
+directories and files use 0700/0600; copies also retain source executable bits.
+Generated and merged content is always a regular file: it keeps the permission
+bits of the regular file it replaces (also when that file was just backed up),
+and is private (0600) when it is new or replaces a link. Directory copies are
+staged as complete trees; source links/special files and changing source content
+are refused.
 
 ## Interruption and durability
 

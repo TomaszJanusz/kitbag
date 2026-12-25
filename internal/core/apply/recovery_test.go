@@ -103,7 +103,7 @@ func compareRecovered(t *testing.T, h *fake.Host, store *state.Store, expected s
 	must(t, err)
 	originals := 0
 	for _, entry := range entries {
-		if strings.Contains(entry.Name(), ".kitbag-stage.") || entry.Name() == "old" || strings.HasPrefix(entry.Name(), "z-legacy-link.") || strings.HasPrefix(entry.Name(), "z-legacy-output.") {
+		if unexpectedRecoveryEntry(entry.Name()) {
 			t.Fatalf("leftover %s", entry.Name())
 		}
 		if strings.HasPrefix(entry.Name(), "added.before-kitbag.") {
@@ -114,6 +114,10 @@ func compareRecovered(t *testing.T, h *fake.Host, store *state.Store, expected s
 	if originals != 1 {
 		t.Fatalf("original backup count = %d", originals)
 	}
+}
+
+func unexpectedRecoveryEntry(name string) bool {
+	return strings.Contains(name, ".kitbag-stage.") || name == "old" || strings.HasPrefix(name, "old.") || strings.HasPrefix(name, "z-legacy-link.") || strings.HasPrefix(name, "z-legacy-output.")
 }
 
 func TestCopyStageWriteInterruptionConverges(t *testing.T) {

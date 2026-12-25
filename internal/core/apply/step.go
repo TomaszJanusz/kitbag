@@ -38,23 +38,48 @@ func prepareStep(fsys platform.FS, db *state.Database, op plan.Operation, option
 }
 
 // setAside chooses where the old entry goes: a journaled backup, the explicit
-// adoption directory, or (for unchanged owned output in undo plans and for
-// reproducible replaced entries) a reserved sibling that is deleted once the
-// step completes.
+// adoption directory, or (for unchanged owned output in undo plans, reproducible
+// stale removals, and reproducible replaced entries) a reserved sibling that is
+// deleted once the step completes.
 func setAside(s *state.Step, op plan.Operation) error {
 	switch {
-	case op.Kind == plan.Backup && op.BackupPath != "" && op.BackupPath != op.Path+".before-kitbag.":
+	case isAdoptionBackup(op):
 		s.Backup = op.BackupPath // explicit adoption move: validated by state
 	case undoKind(op.Kind) && op.BackupPath == "":
-		if s.Previous == nil || (s.Previous.Kind == state.Link) != (s.Before.Kind == "link") {
+		if !ownedKindMatch(*s) {
 			return errChanged()
 		}
 		s.Discard = discardPath(*s)
+	case op.Kind == plan.Remove:
+		return setRemoveAside(s, op)
 	case reproducible(*s, op):
 		s.Discard = discardPath(*s)
 	default:
 		s.Backup = op.Path + ".before-kitbag." + s.ID
 	}
+	return nil
+}
+
+func isAdoptionBackup(op plan.Operation) bool {
+	return op.Kind == plan.Backup && op.BackupPath != "" && op.BackupPath != op.Path+".before-kitbag."
+}
+
+func ownedKindMatch(s state.Step) bool {
+	return s.Previous != nil && (s.Previous.Kind == state.Link) == (s.Before.Kind == "link")
+}
+
+// setRemoveAside discards unchanged owned links, copies and generated files so
+// stale removals never leave dangling links or loadable skill copies behind.
+// Merged settings retain a backup because they can hold absorbed local keys.
+func setRemoveAside(s *state.Step, op plan.Operation) error {
+	if !ownedKindMatch(*s) || (s.Before.Kind != "link" && s.Before.Hash != s.Previous.WrittenHash) {
+		return errChanged()
+	}
+	if s.Previous.Kind == state.Merged {
+		s.Backup = op.Path + ".before-kitbag." + s.ID
+		return nil
+	}
+	s.Discard = discardPath(*s)
 	return nil
 }
 

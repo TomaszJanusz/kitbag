@@ -38,7 +38,18 @@ func TestMoveSkillDirectoryInOnePlan(t *testing.T) {
 
 func TestStaleRemovalProtectsDrift(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"unchanged", "missing", "edited", "foreign link", "directory edited"} {
+	cases := map[string]struct {
+		kind state.Kind
+		want plan.Kind
+	}{
+		"unchanged":             {state.Copy, plan.Remove},
+		"missing":               {state.Copy, plan.Remove},
+		"edited":                {state.Copy, plan.Skip},
+		"foreign link":          {state.Copy, plan.Skip},
+		"directory edited":      {state.Copy, plan.Skip},
+		"link replaced by copy": {state.Link, plan.Skip},
+	}
+	for scenario, tc := range cases {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			h := fake.New()
@@ -46,15 +57,11 @@ func TestStaleRemovalProtectsDrift(t *testing.T) {
 			write(t, h, d.SourcePath, "old")
 			write(t, h, d.Path, "old")
 			req := request()
-			req.State.Targets = []state.Target{tracked(d, plan.HashBytes([]byte("old")), state.Copy)}
+			req.State.Targets = []state.Target{tracked(d, plan.HashBytes([]byte("old")), tc.kind)}
 			prepareStale(t, h, d, scenario)
 			got := build(t, h, req)
-			want := plan.Remove
-			if scenario == "edited" || scenario == "foreign link" || scenario == "directory edited" {
-				want = plan.Skip
-			}
-			assertKinds(t, got, want)
-			if want == plan.Skip {
+			assertKinds(t, got, tc.want)
+			if tc.want == plan.Skip {
 				assertClass(t, got, plan.Conflict)
 			}
 		})

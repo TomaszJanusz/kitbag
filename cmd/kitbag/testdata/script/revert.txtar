@@ -21,6 +21,9 @@ cp empty.json $HOME/checkout/tool.json
 exec kitbag sync --no-pull
 stdout '^remove .*/\.agents/skills/review$'
 stdout '^materialize .*/\.agents/skills/broken$'
+exec sh -c 'ls -A "$HOME"/.agents/skills'
+stdout '^broken$'
+! stdout 'review|before-kitbag|kitbag-stage'
 grep 'Broken' $HOME/.codex/AGENTS.md
 content $HOME/.tool.json '{}'
 exec kitbag revert --list

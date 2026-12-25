@@ -1,0 +1,103 @@
+# Removing a skill from the config repo must not leave dangling symlinks or
+# loadable .before-kitbag.* skill copies beside live skills.
+env KITBAG_CONFIG=$WORK/machine.toml
+env KITBAG_HOST=test
+env CLAUDE_CONFIG_DIR=
+env XDG_CONFIG_HOME=
+gitremote $WORK/config.git seed
+exec git clone --quiet $WORK/config.git $HOME/checkout
+agentdirs .claude .config/opencode .gemini/config
+
+exec kitbag sync
+! stderr .
+linktarget $HOME/.claude/skills/a $HOME/checkout/skills/a
+linktarget $HOME/.claude/skills/b $HOME/checkout/skills/b
+! linktarget $HOME/.config/opencode/skills/a
+! linktarget $HOME/.config/opencode/skills/b
+cmp $HOME/.config/opencode/skills/b/SKILL.md seed/skills/b/SKILL.md
+! linktarget $HOME/.gemini/config/skills/b
+cmp $HOME/.gemini/config/skills/b/SKILL.md seed/skills/b/SKILL.md
+
+# Delete skills/b upstream and sync.
+exec git clone --quiet $WORK/config.git $WORK/upstream
+rm $WORK/upstream/skills/b
+exec git -C $WORK/upstream add --all
+exec git -C $WORK/upstream commit --quiet -m 'Remove skill b'
+exec git -C $WORK/upstream push --quiet
+
+exec kitbag sync
+! stderr .
+stdout '^remove .*/\.claude/skills/b$'
+stdout '^remove .*/\.config/opencode/skills/b$'
+stdout '^remove .*/\.gemini/config/skills/b$'
+! exists $HOME/.claude/skills/b
+! exists $HOME/.config/opencode/skills/b
+! exists $HOME/.gemini/config/skills/b
+
+# Only live skill "a" remains in every skill root: no .before-kitbag.* or .kitbag-stage.*.
+exec sh -c 'ls -A "$HOME"/.claude/skills'
+stdout '^a$'
+! stdout 'b|before-kitbag|kitbag-stage'
+exec sh -c 'ls -A "$HOME"/.config/opencode/skills'
+stdout '^a$'
+! stdout 'b|before-kitbag|kitbag-stage'
+exec sh -c 'ls -A "$HOME"/.gemini/config/skills'
+stdout '^a$'
+! stdout 'b|before-kitbag|kitbag-stage'
+
+exec kitbag plan
+stdout '^No changes\.$'
+exec kitbag sync
+nooutput
+
+# Locally drifted copy-mode skill is still protected as a conflict when removed upstream.
+cp edited.md $HOME/.config/opencode/skills/a/SKILL.md
+rm $WORK/upstream/skills/a
+exec git -C $WORK/upstream add --all
+exec git -C $WORK/upstream commit --quiet -m 'Remove skill a'
+exec git -C $WORK/upstream push --quiet
+
+execstatus 3 kitbag sync
+stderr 'opencode/skills/a: stale target is no longer unchanged and owned'
+cmp $HOME/.config/opencode/skills/a/SKILL.md edited.md
+! exists $HOME/.claude/skills/a
+! exists $HOME/.gemini/config/skills/a
+exec sh -c 'ls -A "$HOME"/.claude/skills "$HOME"/.gemini/config/skills'
+! stdout 'before-kitbag|kitbag-stage'
+
+-- machine.toml --
+schema = 1
+[repo]
+url = "local-config"
+path = "~/checkout"
+branch = "main"
+-- seed/kitbag.toml --
+schema = 1
+[skills]
+dirs = ["skills"]
+[targets.claude]
+agent = "claude"
+[targets.opencode]
+agent = "opencode"
+[targets.agy]
+agent = "generic"
+mode = "copy"
+[targets.agy.instances.main]
+dir = "~/.gemini/config"
+roots = { skills = "~/.gemini/config/skills" }
+-- seed/skills/.gitkeep --
+-- seed/skills/a/SKILL.md --
+---
+name: a
+---
+Skill A.
+-- seed/skills/b/SKILL.md --
+---
+name: b
+---
+Skill B.
+-- edited.md --
+---
+name: a
+---
+Local edit.

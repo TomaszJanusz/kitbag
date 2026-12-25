@@ -23,10 +23,10 @@ The JSON snapshot contains:
   prior kind/hash and exact link target or file backup path.
   `previous.managed` optionally preserves the old target's ownership and source
   metadata; nil means the previous entry was unmanaged. A file without
-  `backup_path` requires `managed`: unchanged KitBag output that unmanage or
-  revert discarded because the repository reproduces it, or agent-config-sync
-  output that a migration sync replaced in place (recorded as that output's
-  ownership). A link never has a backup: its `link_target` restores it. A change with
+  `backup_path` requires `managed`: unchanged KitBag output that a stale
+  removal, unmanage or revert discarded because the repository reproduces it, or
+  agent-config-sync output that a migration sync replaced in place (recorded as
+  that output's ownership). A link never has a backup: its `link_target` restores it. A change with
   `adopted: true` and a null `previous` records ownership taken over by
   [adoption](adopt.md) without changing the entry.
 - `backups`: optional original-backup records, using the change format above.

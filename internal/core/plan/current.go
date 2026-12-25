@@ -94,7 +94,7 @@ func (b *builder) stale() error {
 		if err != nil {
 			return err
 		}
-		if c.warning != "" || (c.exists && c.hash != previous.WrittenHash) {
+		if !staleUnchanged(previous, c) {
 			b.skip(previous.Path, Conflict, "stale target is no longer unchanged and owned")
 			continue
 		}
@@ -103,6 +103,13 @@ func (b *builder) stale() error {
 		b.removed[previous.Path] = true
 	}
 	return nil
+}
+
+func staleUnchanged(previous state.Target, c current) bool {
+	if c.warning != "" {
+		return false
+	}
+	return !c.exists || (c.hash == previous.WrittenHash && (previous.Kind == state.Link) == c.link)
 }
 
 func sortedState(targets map[string]state.Target) []state.Target {
