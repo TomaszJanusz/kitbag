@@ -34,7 +34,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
         with:
-          version: 2026.10.25
+          version: 2027.1.1
           cache: false
       - run: mise run check
       - name: Core coverage (85% once core has code)
@@ -52,7 +52,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
         with:
-          version: 2026.10.25
+          version: 2027.1.1
           cache: false
       - run: mise run check:windows
 
@@ -68,7 +68,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
         with:
-          version: 2026.10.25
+          version: 2027.1.1
           cache: false
       - run: mise run check:modules
 
@@ -86,7 +86,7 @@ jobs:
           fetch-depth: 0
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
         with:
-          version: 2026.10.25
+          version: 2027.1.1
           cache: false
       # Run on every PR so changes to tool pins and lint configuration are audited too.
       # The token enables zizmor's online audits (impostor commits, vulnerable actions).
